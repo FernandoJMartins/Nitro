@@ -1,0 +1,8 @@
+# Spike — dependências (venv própria, FORA do backend do Nitro)
+requests>=2.34.2,<3
+playwright>=1.48,<2
+Pillow>=10,<14
+# MESMO fork instagrapi fixado no Nitro (commit fa009b92, release 3.0.1) —
+# garante que a sessão serializada aqui é o formato exato do session_data do Nitro.
+instagrapi @ https://codeload.github.com/subzeroid/instagrapi/tar.gz/fa009b92fd5539e1a5038027af2ef0cf5896fe55
+curl_cffi>=0.15.0,<1

@@ -1,0 +1,87 @@
+# Spike — criar conta no Instagram só com SMS (validação ponta a ponta)
+
+Prova, em ambiente real, que dá para: **comprar número no sms-receiver → criar a
+conta só com SMS → configurar bio/foto → guardar a sessão no formato exato do
+`session_data` do Nitro**.
+
+Roda **no servidor de casa** (rede Tailscale + sms-receiver no ar). **Não roda no
+sandbox** (sem rede). Uma conta por execução — custo real de SMS, poucos reais.
+
+## O que o script NÃO faz (limites e políticas)
+
+- **Nada de bypass de captcha.** Captcha/desafio que aparecer → o script para,
+  tira print e espera **você** resolver na janela do navegador (ENTER continua).
+- Não cria e-mail, não roda múltiplas contas em paralelo, não usa serviço
+  anti-deteção. Navegador normal (Chromium) com viewport/user-agent de celular.
+- Se o Instagram exigir e-mail obrigatório, o spike registra isso no
+  `result.json` — é o critério de abandono da proposta (seção 13).
+
+## 1. Preparar (uma vez)
+
+```bash
+cd spike
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements-spike.txt
+playwright install chromium
+cp config.example.json config.json
+# editar config.json:
+#   - sms_receiver_url: IP Tailscale do host onde roda o sms-receiver (porta 3100)
+#   - provider: "auto" (mais barato com estoque) ou nome ("5sim", "HeroSMS"...)
+#   - proxy: "" para sair pelo IP de casa (recomendado no 1º teste) ou
+#            "socks5://usuario:senha@host:porta"
+#   - username, full_name, password, birthday (>= 18 anos), bio
+#   - profile_pic: caminho de um avatar.jpg real na pasta spike/
+```
+
+## 2. Testar o ambiente (sem gastar nada)
+
+```bash
+. .venv/bin/activate
+python run_spike.py --mode check
+```
+
+Esperado: `health ok`, provedores com saldo, ofertas de `instagram` listadas e
+`chromium ok`.
+
+## 3. Spike completo
+
+```bash
+python run_spike.py
+```
+
+O navegador abre (headful). Fluxo esperado:
+
+1. Compra do número (`auto` = oferta mais barata).
+2. Cadastro no Instagram: telefone → nome → username → senha → nascimento → código SMS.
+3. O código chega sozinho (o script consulta o sms-receiver a cada 5s e preenche).
+4. Telas pós-criação ("salvar login", contatos) são dispensadas quando possível.
+5. Sessão: cookies salvos → fork instagrapi `login_by_sessionid` → bio + foto →
+   `get_settings()` salvo em `session_settings.json` → sessão reidratada e validada.
+6. Pedido SMS encerrado com `finish`.
+
+**Modo humano:** qualquer tela fora do esperado (selectors não casaram, captcha,
+"adicionar e-mail", layout novo) → o script tira print, despeja o texto da tela e
+pausa. Você resolve a etapa na janela do navegador e tecla ENTER. **É o
+comportamento normal do spike, não um bug** — o objetivo é descobrir o fluxo real.
+
+## 4. Colar os resultados de volta
+
+Tudo fica em `out/<timestamp>/`:
+
+- `result.json` — resumo estruturado (stages, notes, ok/falha)
+- `spike.log` — log completo
+- `*.png` / `*.txt` — prints e texto de cada etapa (inclusive as de modo humano)
+- `cookies.json` / `session_settings.json` — **não cole o conteúdo inteiro**
+  (sessão real); só confirme que foram gerados e os tamanhos
+
+Cole aqui: o `result.json`, as últimas ~80 linhas do `spike.log` e diga quais
+prints mostram telas diferentes do fluxo esperado. Com isso decidimos o mecanismo
+do `signup.py` definitivo.
+
+## 5. Critérios (da proposta)
+
+- **Sucesso:** ≥1 conta criada, perfil configurado e sessão `valida` — sem
+  intervenção além do esperado (captcha registrado como intervenção, não falha).
+- **Repensar:** zero contas em 3 dias de tentativa, ou e-mail obrigatório em 100%
+  dos casos (aí voltamos com e-mail real — o campo opcional já está previsto).

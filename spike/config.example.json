@@ -1,0 +1,25 @@
+{
+  "sms_receiver_url": "http://ENDERECO-TAILSCALE:3100",
+  "provider": "auto",
+  "country": "brazil",
+  "operator": "any",
+  "phone_country_code": "55",
+  "code_timeout_min": 8,
+
+  "proxy": "",
+  "headless": false,
+
+  "instagram_url": "https://www.instagram.com/accounts/emailsignup/",
+  "locale": "pt-BR",
+  "timezone": "America/Sao_Paulo",
+
+  "full_name": "Nome Spike Teste",
+  "username": "spike.teste.20261113",
+  "password": "troque-por-senha-forte-1",
+  "birthday": "1995-03-12",
+
+  "bio": "Bio de teste do spike.",
+  "profile_pic": "avatar.jpg",
+
+  "out_dir": "out"
+}

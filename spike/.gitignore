@@ -1,0 +1,4 @@
+# arquivos locais do spike — nunca versionar
+out/
+config.json
+avatar.jpg
