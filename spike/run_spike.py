@@ -42,45 +42,49 @@ import requests
 
 LOG = logging.getLogger("spike")
 
-# ---------------------------------------------------------------- seletores (melhor esforço)
+# seletores do fluxo ATUAL do Instagram (signup/phone → code → name → username → password → birthday)
 PHONE_SELECTORS = [
+    "input[type='tel']",
+    "input[aria-label='Número do celular']",
+    "input[aria-label='Phone number']",
     "input[name='emailOrPhone']",
-    "input[aria-label='Mobile Number or Email']",
-    "input[aria-label='Mobile number or email']",
-    "input[aria-label='Celular ou e-mail']",
-    "input[type='text']",
 ]
 FULL_NAME_SELECTORS = [
-    "input[name='fullName']",
-    "input[aria-label='Full Name']",
-    "input[aria-label='Full name']",
     "input[aria-label='Nome completo']",
+    "input[aria-label='Full name']",
+    "input[name='fullName']",
 ]
 USERNAME_SELECTORS = [
-    "input[name='username']",
-    "input[aria-label='Username']",
     "input[aria-label='Nome de usuário']",
+    "input[aria-label='Username']",
+    "input[name='username']",
 ]
 PASSWORD_SELECTORS = [
-    "input[name='password']",
-    "input[aria-label='Password']",
     "input[aria-label='Senha']",
+    "input[aria-label='Password']",
+    "input[name='password']",
 ]
 CODE_SELECTORS = [
-    "input[name='email_confirmation_code']",
-    "input[aria-label='Confirmation Code']",
-    "input[aria-label='Confirmation code']",
     "input[aria-label='Código de confirmação']",
+    "input[aria-label='Confirmation code']",
+    "input[name='email_confirmation_code']",
     "input[inputmode='numeric']",
 ]
 SUBMIT_SELECTORS = [
     "button[type='submit']",
+    # o fluxo novo usa div[role=button] (bloks), não <button>
+    "div[role='button'][aria-label='Avançar']",
+    "div[role='button'][aria-label='Next']",
+    "div[role='button'][aria-label='Continuar']",
+    "div[role='button'][aria-label='Continue']",
+    "div[role='button'][aria-label='Confirmar']",
+    "div[role='button'][aria-label='Confirm']",
     "button:has-text('Next')",
     "button:has-text('Avançar')",
+    "button:has-text('Continuar')",
+    "button:has-text('Continue')",
     "button:has-text('Confirm')",
     "button:has-text('Confirmar')",
-    "button:has-text('Sign up')",
-    "button:has-text('Cadastre-se')",
 ]
 # telas pós-criação que dá para dispensar ("Agora não")
 DISMISS_SELECTORS = [
@@ -88,6 +92,21 @@ DISMISS_SELECTORS = [
     "button:has-text('Agora não')",
     "button:has-text('Skip')",
     "button:has-text('Pular')",
+]
+# reenvio do código ("Não recebi o código" → botão de reenviar)
+RESEND_LINKS = [
+    "text=Não recebi o código",
+    "text=Didn't get the code",
+    "text=Send again",
+    "text=Resend",
+]
+RESEND_CONFIRM = [
+    "text=Reenviar código de confirmação",
+    "text=Resend confirmation code",
+    "text=Reenviar SMS",
+    "text=Enviar SMS novamente",
+    "text=Send SMS again",
+    "text=Try again",
 ]
 
 UA_ANDROID = (
@@ -97,6 +116,13 @@ UA_ANDROID = (
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._]{1,30}$")
 USERNAME_BAD = re.compile(r"^[._]|[._]$|\.\.|__|\._|_\.")
+
+# código telefônico por país — os provedores devolvem o país pelo nome (5sim) ou id
+COUNTRY_CC = {
+    "argentina": "54", "brazil": "55", "canada": "1", "england": "44",
+    "indonesia": "62", "latvia": "371", "lithuania": "370", "russia": "7",
+    "usa": "1",
+}
 
 
 class StepError(Exception):
@@ -157,12 +183,14 @@ class SmsClient:
 
     def _get(self, path: str, params: dict | None = None):
         r = requests.get(f"{self.base}{path}", params=params, timeout=self.timeout)
-        r.raise_for_status()
+        if not r.ok:
+            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:300]}")
         return r.json()
 
     def _post(self, path: str, payload: dict | None = None):
         r = requests.post(f"{self.base}{path}", json=payload or {}, timeout=self.timeout)
-        r.raise_for_status()
+        if not r.ok:
+            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:300]}")
         return r.json()
 
     def health(self) -> dict:
@@ -230,6 +258,10 @@ def run_step(page, out: Path, name: str, fn) -> None:
     except StepError as exc:
         LOG.warning("[falha-auto] %s: %s", name, exc)
         dump_state(page, out, name)
+        if not sys.stdin.isatty():
+            # sem operador na frente do terminal (execução automatizada): aborta
+            # limpo, deixando os prints para análise — nunca trava esperando input.
+            raise StepError(f"modo humano indisponível (stdin não interativo) — veja {name}.* em out/")
         print(f"\n>>> HUMANO: complete a etapa '{name}' direto no navegador e tecle ENTER aqui. <<<")
         input()
         page.screenshot(path=str(out / f"{name}_apos_humano.png"))
@@ -254,7 +286,10 @@ def click_first(page, selectors: list[str], timeout_ms: int = 15000) -> None:
         try:
             loc = page.locator(sel).first
             loc.wait_for(state="visible", timeout=timeout_ms)
-            loc.click()
+            try:
+                loc.click()
+            except Exception:  # noqa: BLE001 — bloks: elemento pode não aceitar clique de mouse
+                loc.evaluate("el => el.click()")
             LOG.info("clicado %r", sel)
             return
         except Exception:  # noqa: BLE001
@@ -281,7 +316,11 @@ def signup_flow(cfg: dict, order: dict, sms: SmsClient, out: Path, result: dict)
     """Navegador: cadastro com o número comprado. Devolve True se criou a conta."""
     from playwright.sync_api import sync_playwright  # noqa: PLC0415 — import pesado só aqui
 
-    cc, numero = split_phone(order["phone"], cfg["phone_country_code"])
+    cc_pais = COUNTRY_CC.get((order.get("country") or "").lower())
+    cc = cc_pais or cfg.get("phone_country_code", "")
+    cc, numero = split_phone(order["phone"], cc)
+    if not numero:
+        numero = re.sub(r"\D", "", order["phone"])
     pid = f"{order['provider']}:{order['id']}"
     LOG.info("número comprado: +%s %s (pid %s, %s)", cc, numero, pid, order["provider"])
 
@@ -301,23 +340,14 @@ def signup_flow(cfg: dict, order: dict, sms: SmsClient, out: Path, result: dict)
         page.set_default_timeout(30000)
 
         def abrir_cadastro():
-            page.goto(cfg.get("instagram_url", "https://www.instagram.com/accounts/emailsignup/"),
+            page.goto(cfg.get("instagram_url", "https://www.instagram.com/accounts/signup/phone/"),
                       wait_until="domcontentloaded", timeout=60000)
-            page.wait_for_load_state("domcontentloaded")
+            page.wait_for_timeout(2500)
 
         def preencher_telefone():
-            # país: tenta o primeiro select de país que tenha o código configurado
-            for sel in ["select[title*='Country']", "select[aria-label*='Country']",
-                        "select[aria-label*='País']"]:
-                try:
-                    loc = page.locator(sel).first
-                    loc.wait_for(state="visible", timeout=4000)
-                    loc.select_option(label=re.compile(re.escape(cc)))
-                    LOG.info("país selecionado via %r", sel)
-                    break
-                except Exception:  # noqa: BLE001
-                    continue
-            fill_first(page, PHONE_SELECTORS, numero)
+            # fluxo atual: UM campo de telefone, sem seletor de país — preenche
+            # o número internacional completo (+CC + número)
+            fill_first(page, PHONE_SELECTORS, f"+{cc}{numero}")
             click_first(page, SUBMIT_SELECTORS)
 
         def preencher_nome():
@@ -346,20 +376,85 @@ def signup_flow(cfg: dict, order: dict, sms: SmsClient, out: Path, result: dict)
                     LOG.info("nascimento %s via select falhou (%s) — seguindo", alvo, exc)
             click_first(page, SUBMIT_SELECTORS)
 
+        def confirmar_envio():
+            # tela intermediária "Enviaremos um código para +XX ... Continuar":
+            # o SMS SÓ sai depois deste clique. Sem ela, o fluxo seguiu direto.
+            for sel in ["div[role='button'][aria-label='Continuar']",
+                        "div[role='button'][aria-label='Continue']",
+                        "button:has-text('Continuar')",
+                        "button:has-text('Continue')"]:
+                try:
+                    loc = page.locator(sel).first
+                    loc.wait_for(state="visible", timeout=12000)
+                    try:
+                        loc.click()
+                    except Exception:  # noqa: BLE001
+                        loc.evaluate("el => el.click()")
+                    LOG.info("envio do SMS confirmado via %r", sel)
+                    return
+                except Exception:  # noqa: BLE001
+                    continue
+            LOG.info("tela de confirmação não apareceu — fluxo seguiu direto para o código")
+
         def preencher_codigo():
-            codigo = sms.wait_code(pid, cfg.get("code_timeout_min", 8))
+            # salva o HTML da página do código para mapearmos o markup do reenvio
+            try:
+                html = page.evaluate("() => document.body ? document.body.innerHTML.slice(0, 20000) : ''")
+                (out / "codigo_page.html").write_text(html, encoding="utf-8")
+            except Exception:  # noqa: BLE001
+                pass
+            codigo = None
+            for tentativa in range(3):
+                try:
+                    codigo = sms.wait_code(pid, 1.0)  # janela de 60s — reenvia rápido
+                    break
+                except TimeoutError:
+                    clicou = False
+                    for sel in RESEND_LINKS:
+                        try:
+                            loc = page.locator(sel).first
+                            loc.wait_for(state="visible", timeout=3000)
+                            loc.click()
+                            clicou = True
+                            LOG.info("clicado reenvio: %r", sel)
+                            break
+                        except Exception:  # noqa: BLE001
+                            continue
+                    if clicou:
+                        page.wait_for_timeout(1500)
+                        for sel in RESEND_CONFIRM:
+                            try:
+                                loc = page.locator(sel).first
+                                loc.wait_for(state="visible", timeout=3000)
+                                try:
+                                    loc.click()
+                                except Exception:  # noqa: BLE001
+                                    loc.evaluate("el => el.click()")
+                                LOG.info("reenvio confirmado: %r", sel)
+                                break
+                            except Exception:  # noqa: BLE001
+                                continue
+                    else:
+                        LOG.warning("link de reenvio não encontrado — esperando próxima janela")
+            if not codigo:
+                raise StepError("código não chegou mesmo com reenvios — número provavelmente bloqueado")
             LOG.info("código recebido: %s", codigo)
+            try:
+                page.wait_for_url("**/code/**", timeout=5000)
+            except Exception:  # noqa: BLE001 — pode renderizar o campo sem trocar de URL
+                LOG.info("url atual: %s", page.url)
             fill_first(page, CODE_SELECTORS, codigo)
             click_first(page, SUBMIT_SELECTORS)
 
         try:
             run_step(page, out, "01_cadastro_aberto", abrir_cadastro)
             run_step(page, out, "02_telefone", preencher_telefone)
-            run_step(page, out, "03_nome", preencher_nome)
-            run_step(page, out, "04_username", preencher_username)
-            run_step(page, out, "05_senha", preencher_senha)
-            run_step(page, out, "06_nascimento", preencher_nascimento)
-            run_step(page, out, "07_codigo_sms", preencher_codigo)
+            run_step(page, out, "03_confirmar_envio", confirmar_envio)
+            run_step(page, out, "04_codigo_sms", preencher_codigo)
+            run_step(page, out, "05_nome", preencher_nome)
+            run_step(page, out, "06_username", preencher_username)
+            run_step(page, out, "07_senha", preencher_senha)
+            run_step(page, out, "08_nascimento", preencher_nascimento)
         except Exception as exc:  # noqa: BLE001
             LOG.exception("signup abortou na etapa automática")
             dump_state(page, out, "08_erro_fatal")
@@ -436,17 +531,73 @@ def perfil_e_sessao(cfg: dict, out: Path, result: dict) -> bool:
 def escolher_compra(sms: SmsClient, cfg: dict) -> dict:
     """Compra no provedor/país/operadora ESCOLHIDOS no config — nunca automático.
 
-    O operador decide olhando preço/taxa/estoque/saldo (veja --mode check, que
-    cruza os favoritos do sms-receiver com os preços)."""
+    Antes de comprar, confirma o preço da combinação na lista de ofertas e
+    aborta se passar do teto (`max_custo`, padrão 0.1). Se a combinação
+    escolhida não tiver número disponível, tenta os DEMAIS FAVORITOS do mesmo
+    provedor dentro do teto (ordenados por taxa de sucesso, pulando taxa 0) —
+    o pool de escolha continua sendo só os favoritos do operador."""
     provider = (cfg.get("provider") or "").strip()
     country = (cfg.get("country") or "").strip()
     operator = (cfg.get("operator") or "any").strip()
+    max_custo = float(cfg.get("max_custo", 0.1))
     if not provider:
         sys.exit("config.json: informe o `provider` que você quer usar (não existe modo automático).")
     if not country:
         sys.exit("config.json: informe o `country` escolhido (qualquer país, ex.: 'usa').")
-    LOG.info("compra escolhida: %s / %s / %s", provider, country, operator)
-    return sms.buy(provider, country, operator)
+
+    rows, errors = sms.prices("instagram")
+    chave = f"{provider}|{country}|{operator}"
+    por_chave = {f"{x['provider']}|{x['country']}|{x['operator']}": x for x in rows}
+
+    # candidatas: a configurada primeiro, depois os demais favoritos do MESMO
+    # provedor dentro do teto, ordenados por taxa de sucesso (maior primeiro).
+    candidatas = [chave]
+    for f in sms.favs():
+        if f == chave or f.split("|")[0] != provider:
+            continue
+        r = por_chave.get(f)
+        if r is None or (r["cost"] or 0) > max_custo:
+            continue
+        taxa = r.get("rate")
+        if taxa is not None and taxa <= 0:
+            LOG.info("pulando favorito %s: taxa de sucesso 0", f)
+            continue
+        candidatas.append(f)
+    candidatas = candidatas[:1] + sorted(candidatas[1:], key=lambda k: -(por_chave.get(k, {}).get("rate") or 0))
+
+    tentadas = []
+    for k in candidatas:
+        pv, cc2, op = k.split("|")
+        r = por_chave.get(k)
+        if r is None:
+            LOG.warning("combinação %s não está na lista de preços agora — pulando", k)
+            tentadas.append((k, "sem preço confirmado"))
+            continue
+        custo = r["cost"] or 0
+        if custo > max_custo:
+            LOG.info("pulando %s: custo %s acima do teto %s", k, custo, max_custo)
+            tentadas.append((k, f"custo {custo} acima do teto"))
+            continue
+        LOG.info("tentando %s → custo %s (teto %s), taxa %s, estoque %d",
+                 k, custo, max_custo, r.get("rate"), r.get("count"))
+        try:
+            return sms.buy(pv, cc2, op)
+        except RuntimeError as exc:
+            LOG.warning("compra falhou em %s: %s", k, exc)
+            tentadas.append((k, str(exc)))
+            continue
+    sys.exit("nenhuma combinação dos favoritos tem número agora → " +
+             "; ".join(f"{k}: {e}" for k, e in tentadas))
+
+
+def acao_segura(sms: SmsClient, pid: str, acao: str, result: dict) -> None:
+    """finish/cancel/ban sem derrubar o fluxo: pedido já morto no provedor
+    (ex.: 'order not found') é registrado como nota, não como erro fatal."""
+    try:
+        sms.act(pid, acao)
+        result["notes"].append(f"pedido SMS {acao}: ok")
+    except Exception as exc:  # noqa: BLE001
+        result["notes"].append(f"pedido SMS {acao} falhou (não fatal): {exc}")
 
 
 def main() -> None:
@@ -473,16 +624,27 @@ def main() -> None:
         LOG.info("provedores: %s", [(p["name"], p.get("balance", p.get("error"))) for p in provedores])
         rows, errors = sms.prices("instagram")
         LOG.info("ofertas de instagram: %d (erros: %s)", len(rows), errors or "nenhum")
+        max_custo = float(cfg.get("max_custo", 0.1))
         favs = sms.favs()
         LOG.info("favoritos (%d): %s", len(favs), ", ".join(favs) if favs else "nenhum")
+        dentro = []
         for f in favs:
             r = next((x for x in rows if f"{x['provider']}|{x['country']}|{x['operator']}" == f), None)
-            if r:
-                taxa = r.get("rate")
-                LOG.info("  %s → custo %s, taxa %s, estoque %d", f, r["cost"],
-                         taxa if taxa is not None else "n/d", r.get("count"))
-            else:
+            if r is None:
                 LOG.info("  %s → sem oferta agora", f)
+                continue
+            taxa = r.get("rate")
+            ok = (r["cost"] or 0) <= max_custo
+            LOG.info("  %s → custo %s, taxa %s, estoque %d %s",
+                     f, r["cost"], taxa if taxa is not None else "n/d", r.get("count"),
+                     "★ dentro do orçamento" if ok else "✗ acima do max_custo")
+            if ok:
+                dentro.append((r["cost"] or 0, f))
+        dentro.sort()
+        if dentro:
+            LOG.info("mais barata dentro do teto (<= %s): %s a %s", max_custo, dentro[0][1], dentro[0][0])
+        else:
+            LOG.warning("nenhum favorito <= %s agora — confira preços/estoque no painel do sms-receiver", max_custo)
 
         if args.mode == "check":
             from playwright.sync_api import sync_playwright  # noqa: PLC0415
@@ -501,14 +663,13 @@ def main() -> None:
         criada = signup_flow(cfg, order, sms, out, result)
         if not criada:
             LOG.warning("signup não confirmado — cancelando pedido")
-            sms.act(pid, "cancel")
-            result["notes"].append("pedido SMS cancelado")
+            acao_segura(sms, pid, "cancel", result)
             return
         if not perfil_e_sessao(cfg, out, result):
-            sms.act(pid, "cancel")
+            acao_segura(sms, pid, "cancel", result)
             result["notes"].append("sessão não validada — pedido SMS cancelado")
             return
-        sms.act(pid, "finish")
+        acao_segura(sms, pid, "finish", result)
         result["ok"] = True
         result["notes"].append("pedido SMS finalizado (finish)")
     except Exception as exc:  # noqa: BLE001
@@ -516,11 +677,7 @@ def main() -> None:
         result["notes"].append(f"erro fatal: {exc!r}")
         pid = result.get("order", {}).get("pid")
         if pid:
-            try:
-                sms.act(pid, "cancel")
-                result["notes"].append("pedido SMS cancelado (erro fatal)")
-            except Exception as e2:  # noqa: BLE001
-                result["notes"].append(f"falha ao cancelar pedido: {e2!r}")
+            acao_segura(sms, pid, "cancel", result)
     finally:
         result["terminado_em"] = now_iso()
         (out / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")

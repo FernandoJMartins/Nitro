@@ -5,11 +5,12 @@
   "operator": "any",
   "phone_country_code": "55",
   "code_timeout_min": 8,
+  "max_custo": 0.1,
 
   "proxy": "",
   "headless": false,
 
-  "instagram_url": "https://www.instagram.com/accounts/emailsignup/",
+  "instagram_url": "https://www.instagram.com/accounts/signup/phone/",
   "locale": "pt-BR",
   "timezone": "America/Sao_Paulo",
 

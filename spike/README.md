@@ -7,6 +7,22 @@ conta só com SMS → configurar bio/foto → guardar a sessão no formato exato
 Roda **no servidor de casa** (rede Tailscale + sms-receiver no ar). **Não roda no
 sandbox** (sem rede). Uma conta por execução — custo real de SMS, poucos reais.
 
+## Resultados do spike até agora (2026-11-13)
+
+Validado em rodadas reais (sem custo — o 5sim só cobra pedido que recebe SMS):
+
+- **O pipeline funciona:** compra com fallback nos favoritos (teto `max_custo`),
+  cadastro no fluxo atual do IG (`signup/phone/` → telefone → Avançar →
+  **Continuar** → página do código → reenvio 3x), cancelamento limpo, IP
+  residencial ok.
+- **Bloqueio atual: número VoIP.** Os favoritos do 5sim são todos operadoras
+  `virtualXX` (VoIP) e o Instagram não entrega o código neles (0/4 números, com
+  reenvios). No MESMO operador, o Facebook entrega código normalmente — o
+  bloqueio é do IG. O 5sim não tem oferta não-virtual (`any`) para instagram.
+- **Próximo passo:** dar saldo ao HeroSMS (SIM real, ex.: `HeroSMS|73|any` =
+  Brasil a ~0.0455) e adicionar favoritos de lá — ou insistir no 5sim virtual
+  (falhas não cobram, mas a chance de entrega é baixa).
+
 ## O que o script NÃO faz (limites e políticas)
 
 - **Nada de bypass de captcha.** Captcha/desafio que aparecer → o script para,
@@ -30,6 +46,8 @@ cp config.example.json config.json
 #   - provider: o provedor que VOCÊ escolheu (ex.: "5sim") — não existe modo auto
 #   - country: o país que você escolher (qualquer um, ex.: "usa" — nada fixo em Brasil)
 #   - operator: "any" ou a operadora específica
+#   - max_custo: teto de preço da compra (padrão 0.1) — o script aborta ANTES
+#     de comprar se a combinação escolhida estiver mais cara que isso
 #   - proxy: "" para sair pelo IP de casa (recomendado no 1º teste) ou
 #            "socks5://usuario:senha@host:porta"
 #   - username, full_name, password, birthday (>= 18 anos), bio

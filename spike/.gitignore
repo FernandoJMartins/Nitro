@@ -2,3 +2,6 @@
 out/
 config.json
 avatar.jpg
+.venv/
+browsers/
+__pycache__/
