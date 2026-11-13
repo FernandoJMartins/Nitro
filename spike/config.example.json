@@ -1,7 +1,7 @@
 {
   "sms_receiver_url": "http://ENDERECO-TAILSCALE:3100",
-  "provider": "auto",
-  "country": "brazil",
+  "provider": "5sim",
+  "country": "usa",
   "operator": "any",
   "phone_country_code": "55",
   "code_timeout_min": 8,

@@ -27,7 +27,9 @@ playwright install chromium
 cp config.example.json config.json
 # editar config.json:
 #   - sms_receiver_url: IP Tailscale do host onde roda o sms-receiver (porta 3100)
-#   - provider: "auto" (mais barato com estoque) ou nome ("5sim", "HeroSMS"...)
+#   - provider: o provedor que VOCÊ escolheu (ex.: "5sim") — não existe modo auto
+#   - country: o país que você escolher (qualquer um, ex.: "usa" — nada fixo em Brasil)
+#   - operator: "any" ou a operadora específica
 #   - proxy: "" para sair pelo IP de casa (recomendado no 1º teste) ou
 #            "socks5://usuario:senha@host:porta"
 #   - username, full_name, password, birthday (>= 18 anos), bio
@@ -41,8 +43,10 @@ cp config.example.json config.json
 python run_spike.py --mode check
 ```
 
-Esperado: `health ok`, provedores com saldo, ofertas de `instagram` listadas e
-`chromium ok`.
+Esperado: `health ok`, provedores com saldo, seus **favoritos do sms-receiver**
+cruzados com preço/taxa/estoque ("provedor|país|operadora → custo, taxa, estoque")
+e `chromium ok`. Escolha sua combinação olhando essa lista e ponha em
+`config.json` antes do spike completo.
 
 ## 3. Spike completo
 
@@ -52,7 +56,7 @@ python run_spike.py
 
 O navegador abre (headful). Fluxo esperado:
 
-1. Compra do número (`auto` = oferta mais barata).
+1. Compra do número na combinação escolhida (provider/country/operator do config).
 2. Cadastro no Instagram: telefone → nome → username → senha → nascimento → código SMS.
 3. O código chega sozinho (o script consulta o sms-receiver a cada 5s e preenche).
 4. Telas pós-criação ("salvar login", contatos) são dispensadas quando possível.

@@ -83,11 +83,20 @@ frontend/src/Factory.tsx         # página do painel
 **Endpoints (todos com auth do Nitro):**
 
 - `GET/PUT /factory/config` — padrões (listas de fotos e bios, proxy padrão, pacing)
-- `POST /factory/batches` — cria lote (quantidade, nomes, modo de username, fotos, bios)
-- `GET /factory/batches` · `GET /factory/batches/{id}` — acompanhamento
+- `GET /factory/sms/opcoes` — opções de compra do SMS: **somente os favoritos** do
+  sms-receiver (`GET /api/vn/favs`), cruzados com preço/taxa/estoque
+  (`GET /api/vn/prices?product=instagram`) e saldo (`GET /api/vn/providers`)
+- `POST /factory/batches` — cria lote (quantidade, nomes, modo de username, fotos,
+  bios, escolha de provedor/país/operadora do SMS — padrão do lote ou por conta)
+- `GET /factory/batches` · `GET /factory/batches/{id}` — acompanhamento (progresso)
 - `POST /factory/batches/{id}/pause|resume|cancel` — controle do lote
 - `POST /factory/accounts/{id}/continue` — intervenção humana (captcha/e-mail resolvido)
 - `GET /factory/status` — heartbeat para o Admin → Sistema
+
+**Painel (`Factory.tsx`):** barra de progresso do lote (contas concluídas/total) +
+stepper de etapas por conta (fila de estados visível, polling de
+`GET /factory/batches/{id}`) + a tela de escolha do SMS (favoritos com preço,
+taxa e saldo, escolha manual).
 
 ## 5. Máquina de estados
 
@@ -119,8 +128,16 @@ Retries re-executam a **mesma** transição, nunca criam uma nova.
 
 ## 6. Fluxo de SMS (sms-receiver, sem mudanças nele)
 
-- Pré-lote: `GET /api/vn/prices?product=instagram` + `GET /api/vn/providers` (saldo).
-- Por conta: `POST /api/vn/buy` (provedor/país/operadora dos favoritos do painel).
+- **Escolha manual, nunca automática.** O painel mostra **somente os favoritos**
+  salvos no sms-receiver (`GET /api/vn/favs`), cruzados com preço/taxa/estoque
+  (`GET /api/vn/prices?product=instagram`) e com o saldo de cada provedor
+  (`GET /api/vn/providers`). O operador compara custo e taxa de sucesso e escolhe
+  provedor/país/operadora. **País é livre** — nada fixado em Brasil.
+- A escolha vale como padrão do lote e pode ser ajustada **por conta** (ex.: lote
+  de 3 contas, cada uma com sua combinação provedor/país/operadora).
+- Taxa de sucesso (`rate`): hoje só o 5sim informa; nos demais provedores aparece
+  "n/d" no painel (e no spike).
+- Por conta: `POST /api/vn/buy` com a combinação escolhida.
 - Código: o sms-receiver já faz polling dos pedidos ativos a cada 5s; a fábrica
   consulta `GET /api/vn/orders` e lê o código do pedido (`status RECEIVED`).
 - Fim: `POST /api/vn/orders/{pid}/finish` no sucesso; `cancel` em falha recuperável;

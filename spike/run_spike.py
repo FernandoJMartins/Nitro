@@ -175,6 +175,10 @@ class SmsClient:
         data = self._get("/api/vn/prices", params={"product": product})
         return data.get("rows", []), data.get("errors", {})
 
+    def favs(self) -> list:
+        """Favoritos salvos no painel do sms-receiver ('provedor|país|operadora')."""
+        return self._get("/api/vn/favs")
+
     def orders(self) -> list:
         return self._get("/api/vn/orders")
 
@@ -430,17 +434,19 @@ def perfil_e_sessao(cfg: dict, out: Path, result: dict) -> bool:
 
 # ---------------------------------------------------------------- orquestração
 def escolher_compra(sms: SmsClient, cfg: dict) -> dict:
-    """provider 'auto' = oferta mais barata com estoque; senão usa o configurado."""
-    if cfg.get("provider") != "auto":
-        return sms.buy(cfg["provider"], cfg["country"], cfg["operator"])
-    rows, errors = sms.prices("instagram")
-    compraveis = [r for r in rows if r.get("buyable") and r.get("count", 0) > 0]
-    if not compraveis:
-        sys.exit(f"nenhuma oferta comprável (erros dos provedores: {errors})")
-    escolhida = min(compraveis, key=lambda r: r["cost"])
-    LOG.info("auto: comprando %s %s/%s a %s", escolhida["provider"], escolhida["country"],
-             escolhida["operator"], escolhida["cost"])
-    return sms.buy(escolhida["provider"], escolhida["country"], escolhida["operator"])
+    """Compra no provedor/país/operadora ESCOLHIDOS no config — nunca automático.
+
+    O operador decide olhando preço/taxa/estoque/saldo (veja --mode check, que
+    cruza os favoritos do sms-receiver com os preços)."""
+    provider = (cfg.get("provider") or "").strip()
+    country = (cfg.get("country") or "").strip()
+    operator = (cfg.get("operator") or "any").strip()
+    if not provider:
+        sys.exit("config.json: informe o `provider` que você quer usar (não existe modo automático).")
+    if not country:
+        sys.exit("config.json: informe o `country` escolhido (qualquer país, ex.: 'usa').")
+    LOG.info("compra escolhida: %s / %s / %s", provider, country, operator)
+    return sms.buy(provider, country, operator)
 
 
 def main() -> None:
@@ -467,8 +473,16 @@ def main() -> None:
         LOG.info("provedores: %s", [(p["name"], p.get("balance", p.get("error"))) for p in provedores])
         rows, errors = sms.prices("instagram")
         LOG.info("ofertas de instagram: %d (erros: %s)", len(rows), errors or "nenhum")
-        for r in sorted(rows, key=lambda x: x["cost"])[:5]:
-            LOG.info("  %s %s/%s %s (%d disp.)", r["provider"], r["country"], r["operator"], r["cost"], r["count"])
+        favs = sms.favs()
+        LOG.info("favoritos (%d): %s", len(favs), ", ".join(favs) if favs else "nenhum")
+        for f in favs:
+            r = next((x for x in rows if f"{x['provider']}|{x['country']}|{x['operator']}" == f), None)
+            if r:
+                taxa = r.get("rate")
+                LOG.info("  %s → custo %s, taxa %s, estoque %d", f, r["cost"],
+                         taxa if taxa is not None else "n/d", r.get("count"))
+            else:
+                LOG.info("  %s → sem oferta agora", f)
 
         if args.mode == "check":
             from playwright.sync_api import sync_playwright  # noqa: PLC0415
