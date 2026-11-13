@@ -5,3 +5,5 @@ avatar.jpg
 .venv/
 browsers/
 __pycache__/
+email_vault.json
+codigo_email.txt

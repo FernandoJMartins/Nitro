@@ -108,6 +108,18 @@ RESEND_CONFIRM = [
     "text=Send SMS again",
     "text=Try again",
 ]
+# troca para confirmação por e-mail (o próprio IG oferece na tela do código)
+EMAIL_LINK_SELECTORS = [
+    "text=Confirmar por email",
+    "text=Confirm by email",
+]
+EMAIL_SELECTORS = [
+    "input[type='email']",
+    "input[aria-label='E-mail']",
+    "input[aria-label='Email']",
+    "input[aria-label='Endereço de e-mail']",
+    "input[name='email']",
+]
 
 UA_ANDROID = (
     "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 "
@@ -347,7 +359,18 @@ def signup_flow(cfg: dict, order: dict, sms: SmsClient, out: Path, result: dict)
         def preencher_telefone():
             # fluxo atual: UM campo de telefone, sem seletor de país — preenche
             # o número internacional completo (+CC + número)
-            fill_first(page, PHONE_SELECTORS, f"+{cc}{numero}")
+            if "/login" in page.url:
+                raise StepError("redirecionado para /login — cadastro bloqueado para este IP/ambiente agora")
+            try:
+                fill_first(page, PHONE_SELECTORS, f"+{cc}{numero}")
+            except StepError:
+                # página pode ter vindo em branco (proxy) — recarrega uma vez
+                LOG.warning("campo de telefone ausente — recarregando a página uma vez")
+                page.reload(wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(5000)
+                if "/login" in page.url:
+                    raise StepError("redirecionado para /login após reload — cadastro bloqueado agora")
+                fill_first(page, PHONE_SELECTORS, f"+{cc}{numero}")
             click_first(page, SUBMIT_SELECTORS)
 
         def preencher_nome():
@@ -396,6 +419,83 @@ def signup_flow(cfg: dict, order: dict, sms: SmsClient, out: Path, result: dict)
                     continue
             LOG.info("tela de confirmação não apareceu — fluxo seguiu direto para o código")
 
+        def clicar_reenvio_sms():
+            clicou = False
+            for sel in RESEND_LINKS:
+                try:
+                    loc = page.locator(sel).first
+                    loc.wait_for(state="visible", timeout=3000)
+                    loc.click()
+                    clicou = True
+                    LOG.info("clicado reenvio: %r", sel)
+                    break
+                except Exception:  # noqa: BLE001
+                    continue
+            if clicou:
+                page.wait_for_timeout(1500)
+                for sel in RESEND_CONFIRM:
+                    try:
+                        loc = page.locator(sel).first
+                        loc.wait_for(state="visible", timeout=3000)
+                        try:
+                            loc.click()
+                        except Exception:  # noqa: BLE001
+                            loc.evaluate("el => el.click()")
+                        LOG.info("reenvio confirmado: %r", sel)
+                        break
+                    except Exception:  # noqa: BLE001
+                        continue
+            else:
+                LOG.warning("link de reenvio não encontrado — esperando próxima janela")
+
+        def codigo_por_email() -> str | None:
+            """Abre o menu 'Não recebi o código' → 'Confirmar por email' → preenche o
+            e-mail → espera o operador escrever o código em codigo_email.txt."""
+            # 1) abre o menu de opções
+            for sel in RESEND_LINKS:
+                try:
+                    loc = page.locator(sel).first
+                    loc.wait_for(state="visible", timeout=4000)
+                    loc.click()
+                    LOG.info("menu aberto via %r", sel)
+                    break
+                except Exception:  # noqa: BLE001
+                    continue
+            page.wait_for_timeout(2000)
+            # 2) escolhe "Confirmar por email" dentro do menu
+            for sel in EMAIL_LINK_SELECTORS:
+                try:
+                    loc = page.locator(sel).first
+                    loc.wait_for(state="visible", timeout=4000)
+                    loc.click()
+                    LOG.info("clicado: %r", sel)
+                    break
+                except Exception:  # noqa: BLE001
+                    continue
+            # 3) preenche o e-mail e avança
+            page.wait_for_timeout(2500)
+            fill_first(page, EMAIL_SELECTORS, cfg["email"])
+            click_first(page, SUBMIT_SELECTORS)
+            page.screenshot(path=str(out / "05_email_solicitado.png"))
+            LOG.info("código solicitado por e-mail para %s", cfg["email"])
+            arquivo = Path(cfg.get("codigo_email_arquivo", "codigo_email.txt"))
+            if arquivo.exists():
+                arquivo.unlink()
+            LOG.info(">>> ESCREVA o código de 6 dígitos em '%s' (espera até %s min) <<<",
+                     arquivo, cfg.get("email_timeout_min", 12))
+            deadline = time.monotonic() + float(cfg.get("email_timeout_min", 12)) * 60
+            while time.monotonic() < deadline:
+                if arquivo.exists():
+                    try:
+                        digitos = re.sub(r"\D", "", arquivo.read_text(encoding="utf-8"))
+                    except Exception:  # noqa: BLE001
+                        digitos = ""
+                    if re.fullmatch(r"\d{6}", digitos):
+                        arquivo.unlink(missing_ok=True)
+                        return digitos
+                time.sleep(5)
+            return None
+
         def preencher_codigo():
             # salva o HTML da página do código para mapearmos o markup do reenvio
             try:
@@ -404,40 +504,19 @@ def signup_flow(cfg: dict, order: dict, sms: SmsClient, out: Path, result: dict)
             except Exception:  # noqa: BLE001
                 pass
             codigo = None
-            for tentativa in range(3):
+            # fase 1: SMS — 2 janelas com reenvio (~2,5 min)
+            for _ in range(2):
                 try:
-                    codigo = sms.wait_code(pid, 1.0)  # janela de 60s — reenvia rápido
+                    codigo = sms.wait_code(pid, 1.0)
                     break
                 except TimeoutError:
-                    clicou = False
-                    for sel in RESEND_LINKS:
-                        try:
-                            loc = page.locator(sel).first
-                            loc.wait_for(state="visible", timeout=3000)
-                            loc.click()
-                            clicou = True
-                            LOG.info("clicado reenvio: %r", sel)
-                            break
-                        except Exception:  # noqa: BLE001
-                            continue
-                    if clicou:
-                        page.wait_for_timeout(1500)
-                        for sel in RESEND_CONFIRM:
-                            try:
-                                loc = page.locator(sel).first
-                                loc.wait_for(state="visible", timeout=3000)
-                                try:
-                                    loc.click()
-                                except Exception:  # noqa: BLE001
-                                    loc.evaluate("el => el.click()")
-                                LOG.info("reenvio confirmado: %r", sel)
-                                break
-                            except Exception:  # noqa: BLE001
-                                continue
-                    else:
-                        LOG.warning("link de reenvio não encontrado — esperando próxima janela")
+                    clicar_reenvio_sms()
+            # fase 2: e-mail (o próprio IG oferece quando o SMS falha)
+            if not codigo and cfg.get("email"):
+                LOG.info("SMS sem resposta — trocando para confirmação por e-mail")
+                codigo = codigo_por_email()
             if not codigo:
-                raise StepError("código não chegou mesmo com reenvios — número provavelmente bloqueado")
+                raise StepError("código não chegou nem por SMS nem por e-mail")
             LOG.info("código recebido: %s", codigo)
             try:
                 page.wait_for_url("**/code/**", timeout=5000)
@@ -478,6 +557,148 @@ def signup_flow(cfg: dict, order: dict, sms: SmsClient, out: Path, result: dict)
         result["sessionid_tem_digitos"] = len(sessionid)
         result["username_tentado"] = cfg["username"]
         LOG.info("conta criada? sessionid com %d chars salvo em cookies.json", len(sessionid))
+        browser.close()
+        return True
+
+
+def signup_flow_email(cfg: dict, out: Path, result: dict) -> bool:
+    """Cadastro POR E-MAIL (o caminho 'Cadastrar-se com o email' do IG).
+
+    Sem SMS: e-mail → nome → username → senha → nascimento → código no e-mail
+    (operador escreve em codigo_email.txt). Devolve True se criou a conta."""
+    from playwright.sync_api import sync_playwright  # noqa: PLC0415
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            headless=cfg.get("headless", False),
+            proxy=proxy_dict(cfg.get("proxy", "")),
+            args=["--no-sandbox"],
+        )
+        ctx = browser.new_context(
+            user_agent=UA_ANDROID,
+            viewport={"width": 412, "height": 915},
+            locale=cfg.get("locale", "pt-BR"),
+            timezone_id=cfg.get("timezone", "America/Sao_Paulo"),
+        )
+        page = ctx.new_page()
+        page.set_default_timeout(30000)
+
+        def abrir_cadastro():
+            page.goto(cfg.get("instagram_email_url", "https://www.instagram.com/accounts/signup/email/"),
+                      wait_until="domcontentloaded", timeout=60000)
+            page.wait_for_timeout(3500)
+            if "/login" in page.url:
+                raise StepError("redirecionado para /login — cadastro bloqueado para este IP/ambiente agora")
+
+        def preencher_email():
+            try:
+                fill_first(page, EMAIL_SELECTORS, cfg["email"])
+            except StepError:
+                LOG.warning("campo de e-mail ausente — recarregando a página uma vez")
+                page.reload(wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(5000)
+                fill_first(page, EMAIL_SELECTORS, cfg["email"])
+            click_first(page, SUBMIT_SELECTORS)
+
+        def preencher_nome():
+            fill_first(page, FULL_NAME_SELECTORS, cfg["full_name"])
+            click_first(page, SUBMIT_SELECTORS)
+
+        def preencher_username():
+            fill_first(page, USERNAME_SELECTORS, cfg["username"])
+            click_first(page, SUBMIT_SELECTORS)
+
+        def preencher_senha():
+            fill_first(page, PASSWORD_SELECTORS, cfg["password"])
+            click_first(page, SUBMIT_SELECTORS)
+
+        def preencher_nascimento():
+            ano, mes, dia = cfg["birthday"].split("-")
+            for alvo, sel in (("mês", "select[title*='Month']"), ("dia", "select[title*='Day']"),
+                              ("ano", "select[title*='Year']")):
+                try:
+                    loc = page.locator(sel).first
+                    loc.wait_for(state="visible", timeout=4000)
+                    loc.select_option(label=re.compile(rf"^\s*{dia if 'Day' in sel else mes if 'Month' in sel else ano}",
+                                                       re.IGNORECASE))
+                    LOG.info("nascimento: %s ok", alvo)
+                except Exception as exc:  # noqa: BLE001
+                    LOG.info("nascimento %s via select falhou (%s) — seguindo", alvo, exc)
+            click_first(page, SUBMIT_SELECTORS)
+
+        def preencher_codigo_email():
+            page.screenshot(path=str(out / "06_email_codigo_pedido.png"))
+            LOG.info("código solicitado por e-mail para %s", cfg["email"])
+            codigo = None
+            if cfg.get("email_dropinbox"):
+                LOG.info("lendo o código da caixa própria (drop inbox)...")
+                try:
+                    from drop_inbox import ler_codigo as ler_drop  # noqa: PLC0415
+                    codigo = ler_drop(cfg["email"], float(cfg.get("email_timeout_min", 8)))
+                except Exception as exc:  # noqa: BLE001
+                    LOG.warning("leitor do drop inbox quebrou: %r — caindo no manual", exc)
+            elif cfg.get("email_password"):
+                LOG.info("lendo o código automaticamente do Outlook...")
+                try:
+                    from outlook_reader import ler_codigo_outlook  # noqa: PLC0415
+                    codigo = ler_codigo_outlook(p, cfg, out, float(cfg.get("email_timeout_min", 8)))
+                except Exception as exc:  # noqa: BLE001
+                    LOG.warning("leitor do Outlook quebrou: %r — caindo no manual", exc)
+            if not codigo:
+                LOG.info("fallback manual: código em '%s' (espera até %s min)",
+                         cfg.get("codigo_email_arquivo", "codigo_email.txt"), cfg.get("email_timeout_min", 12))
+                arquivo = Path(cfg.get("codigo_email_arquivo", "codigo_email.txt"))
+                if arquivo.exists():
+                    arquivo.unlink()
+                deadline = time.monotonic() + float(cfg.get("email_timeout_min", 12)) * 60
+                while time.monotonic() < deadline:
+                    if arquivo.exists():
+                        try:
+                            digitos = re.sub(r"\D", "", arquivo.read_text(encoding="utf-8"))
+                        except Exception:  # noqa: BLE001
+                            digitos = ""
+                        if re.fullmatch(r"\d{6}", digitos):
+                            arquivo.unlink(missing_ok=True)
+                            codigo = digitos
+                            break
+                    time.sleep(5)
+            if not codigo:
+                raise StepError("código de e-mail não chegou nem automático nem manual")
+            LOG.info("código recebido: %s", codigo)
+            fill_first(page, CODE_SELECTORS, codigo)
+            click_first(page, SUBMIT_SELECTORS)
+
+        try:
+            run_step(page, out, "01_cadastro_email", abrir_cadastro)
+            run_step(page, out, "02_email", preencher_email)
+            run_step(page, out, "03_codigo_email", preencher_codigo_email)
+            run_step(page, out, "04_nome", preencher_nome)
+            run_step(page, out, "05_username", preencher_username)
+            run_step(page, out, "06_senha", preencher_senha)
+            run_step(page, out, "07_nascimento", preencher_nascimento)
+        except Exception as exc:  # noqa: BLE001
+            LOG.exception("signup por e-mail abortou")
+            dump_state(page, out, "08_erro_fatal")
+            result["notes"].append(f"signup por e-mail abortou: {exc!r} — veja 08_erro_fatal.*")
+            browser.close()
+            return False
+
+        for i in range(4):
+            try_dismiss(page, out, f"09_pos_criacao_{i}")
+
+        page.screenshot(path=str(out / "10_logado.png"))
+        cookies = ctx.cookies()
+        sessionid = next((c["value"] for c in cookies if c["name"] == "sessionid"), None)
+        if not sessionid:
+            dump_state(page, out, "10_sem_sessionid")
+            result["notes"].append("não achei cookie sessionid após o cadastro — ver print 10_sem_sessionid.*")
+            browser.close()
+            return False
+        (out / "cookies.json").write_text(json.dumps(cookies, indent=2), encoding="utf-8")
+        result["stages"].append("signup_email_ok")
+        result["sessionid_tem_digitos"] = len(sessionid)
+        result["username_tentado"] = cfg["username"]
+        LOG.info("conta criada via e-mail? sessionid com %d chars salvo", len(sessionid))
         browser.close()
         return True
 
@@ -653,6 +874,18 @@ def main() -> None:
                 b.close()
             LOG.info("chromium ok — tudo pronto para o spike completo")
             result["ok"] = True
+            return
+
+        if cfg.get("signup_email_primeiro") and cfg.get("email"):
+            # cadastro por e-mail — não compra SMS nenhum
+            result["notes"].append("criação por e-mail primeiro (sem SMS)")
+            criada = signup_flow_email(cfg, out, result)
+            if not criada:
+                return
+            if not perfil_e_sessao(cfg, out, result):
+                return
+            result["ok"] = True
+            result["notes"].append("conta criada e sessão validada")
             return
 
         order = escolher_compra(sms, cfg)
