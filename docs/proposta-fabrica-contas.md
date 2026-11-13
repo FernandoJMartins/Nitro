@@ -91,12 +91,16 @@ frontend/src/Factory.tsx         # página do painel
 - `GET /factory/batches` · `GET /factory/batches/{id}` — acompanhamento (progresso)
 - `POST /factory/batches/{id}/pause|resume|cancel` — controle do lote
 - `POST /factory/accounts/{id}/continue` — intervenção humana (captcha/e-mail resolvido)
-- `GET /factory/status` — heartbeat para o Admin → Sistema
+- `GET /factory/status` — heartbeat + pendências para o Admin → Sistema e painel:
+  contas da fábrica **sem posts programados** e **sem stories programados**
+  (junta `factory_accounts` × `pub_account_id` × `publications` pendentes)
 
 **Painel (`Factory.tsx`):** barra de progresso do lote (contas concluídas/total) +
 stepper de etapas por conta (fila de estados visível, polling de
 `GET /factory/batches/{id}`) + a tela de escolha do SMS (favoritos com preço,
-taxa e saldo, escolha manual).
+taxa e saldo, escolha manual). **Badge de pendências:** indicador no topo com
+quantas contas da fábrica estão sem posts e/ou sem stories programados — só as
+contas CRIADAS pela fábrica; contas logadas manualmente ficam fora dessa conta.
 
 ## 5. Máquina de estados
 
@@ -118,6 +122,15 @@ transversais:
   erro_<etapa>                (retry com backoff limitado por etapa)
   cancelada                   (lote cancelado ou tentativas esgotadas)
 ```
+
+**Regra da fábrica (só contas CRIADAS por ela):** na ativação, a fábrica garante
+conteúdo programado — reels pelo agendamento normal do Nitro e o **PRIMEIRO story
+para sair logo após a 1h de espera** (nada de esperar o ciclo do dia seguinte):
+cria o plano de story com horário já passado e o `_scheduled_for` existente agenda
+"daqui a 2 minutos" — a publicação segue pelo fluxo normal. As mídias do primeiro
+story vêm da config do lote (lista de imagens de story), e a fábrica cria a
+`StoryConfig` da conta apontando para elas. Contas logadas
+manualmente continuam no ciclo diário como hoje, sem obrigação de story após 1h.
 
 **Por lote:** `preparando → em_andamento → pausado → concluído | falhou | cancelado`.
 Pausar lote impede novas transições; contas em andamento terminam a etapa atual.
