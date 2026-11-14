@@ -90,15 +90,20 @@ def tentativa(cfg, out) -> bool:
     chrome = None
 
     try:
-        try:
-            requests.get("https://api.ipify.org?format=json",
-                         proxies={"http": "http://127.0.0.1:8888", "https": "http://127.0.0.1:8888"},
-                         timeout=20)
-            LOG.info("ponte local ok")
-        except Exception:  # noqa: BLE001
-            subprocess.Popen(["python", "local_proxy.py"], cwd="/spike",
-                             stdout=open("/tmp/ponte.log", "a"), stderr=subprocess.STDOUT)
-            time.sleep(2)
+        proxy_cfg = cfg.get("proxy", "")
+        if proxy_cfg:
+            # ponte SOCKS5 local precisa estar viva (Chrome não autentica SOCKS5)
+            try:
+                requests.get("https://api.ipify.org?format=json",
+                             proxies={"http": "http://127.0.0.1:8888", "https": "http://127.0.0.1:8888"},
+                             timeout=20)
+                LOG.info("ponte local ok — saída pelo proxy residencial")
+            except Exception:  # noqa: BLE001
+                subprocess.Popen(["python", "local_proxy.py"], cwd="/spike",
+                                 stdout=open("/tmp/ponte.log", "a"), stderr=subprocess.STDOUT)
+                time.sleep(2)
+        else:
+            LOG.info("SEM proxy — saída direta pelo IP da máquina")
 
         order = escolher_compra(sms, cfg)
         pid = f"{order['provider']}:{order['id']}"
@@ -115,16 +120,16 @@ def tentativa(cfg, out) -> bool:
         ano, mes, dia = cfg["birthday"].split("-")
         mes_nome = MESES[int(mes)]
 
-        chrome = subprocess.Popen([
+        args = [
             CHROME,
             f"--remote-debugging-port={DEBUG_PORT}",
             f"--user-data-dir={PROFILE}",
-            "--proxy-server=http://127.0.0.1:8888",
-            "--no-sandbox",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--window-size=1200,900",
-        ])
+        ]
+        if cfg.get("proxy"):
+            args.insert(2, "--proxy-server=http://127.0.0.1:8888")
+        args += ["--no-sandbox", "--no-first-run", "--no-default-browser-check",
+                 "--window-size=1200,900"]
+        chrome = subprocess.Popen(args)
         for _ in range(40):
             try:
                 requests.get(f"http://127.0.0.1:{DEBUG_PORT}/json/version", timeout=2)

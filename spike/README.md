@@ -26,6 +26,27 @@ Matriz completa testada (custo total ~US$ 0,10 — falhas não cobram):
   for Android) — único canal ainda não testado; e/ou criação assistida
   (humano cria, a automação faz todo o resto).
 
+## ⚠️ Lição crítica — rate limit silencioso do IG no cadastro
+
+Depois de muitas tentativas, o Instagram responde o formulário com
+**"Please wait a few minutes before you try again"** (ou "We restrict certain
+activity") **sem enviar código nenhum** — a tela parece normal e o script fica
+esperando um código que nunca existiu.
+
+**Regras para nunca mais cair nisso:**
+
+1. **SEMPRE ler o texto da página após o Submit** e procurar por:
+   `wait a few minutes`, `try again`, `restrict certain activity`,
+   `tente novamente`. Se aparecer → abortar NA HORA (nenhum código foi enviado)
+   e esperar cooldown (40–60 min).
+2. **Ambiente limpo por tentativa**: perfil de navegador NOVO a cada execução
+   (nada de reusar `user-data-dir` entre tentativas) + IP novo (proxy com
+   sessão nova, ou sem proxy).
+3. **Tentativa única** — nunca loops de criação em sequência no mesmo ambiente.
+4. O teste manual do operador (navegador pessoal, 1 número 5sim Argentina)
+   FUNCIONOU com código por SMS — a receita de referência é: formulário
+   desktop `emailsignup`, número argentina, SMS, ambiente limpo.
+
 ## O que o script NÃO faz (limites e políticas)
 
 - **Nada de bypass de captcha.** Captcha/desafio que aparecer → o script para,
