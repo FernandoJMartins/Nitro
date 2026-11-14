@@ -7,21 +7,24 @@ conta só com SMS → configurar bio/foto → guardar a sessão no formato exato
 Roda **no servidor de casa** (rede Tailscale + sms-receiver no ar). **Não roda no
 sandbox** (sem rede). Uma conta por execução — custo real de SMS, poucos reais.
 
-## Resultados do spike até agora (2026-11-13)
+## Resultados do spike até agora (2026-11-13/14)
 
-Validado em rodadas reais (sem custo — o 5sim só cobra pedido que recebe SMS):
+Matriz completa testada (custo total ~US$ 0,10 — falhas não cobram):
 
-- **O pipeline funciona:** compra com fallback nos favoritos (teto `max_custo`),
-  cadastro no fluxo atual do IG (`signup/phone/` → telefone → Avançar →
-  **Continuar** → página do código → reenvio 3x), cancelamento limpo, IP
-  residencial ok.
-- **Bloqueio atual: número VoIP.** Os favoritos do 5sim são todos operadoras
-  `virtualXX` (VoIP) e o Instagram não entrega o código neles (0/4 números, com
-  reenvios). No MESMO operador, o Facebook entrega código normalmente — o
-  bloqueio é do IG. O 5sim não tem oferta não-virtual (`any`) para instagram.
-- **Próximo passo:** dar saldo ao HeroSMS (SIM real, ex.: `HeroSMS|73|any` =
-  Brasil a ~0.0455) e adicionar favoritos de lá — ou insistir no 5sim virtual
-  (falhas não cobram, mas a chance de entrega é baixa).
+- **Pipeline 100% pronto:** compra de SMS (favoritos/teto/fallback por taxa),
+  fluxo do navegador (phone e e-mail, todas as telas mapeadas), proxy residencial
+  sticky + ponte SOCKS5, leitores automáticos de código (Outlook+TOTP e caixa
+  própria via GET) e **criação pela API do app** (o fork instagrapi TEM signup:
+  `signup()` legado por SMS, `signup_caa_email` e e-mail legado).
+- **Bloqueio final identificado:** o Instagram NÃO entrega o código de criação
+  (nem SMS nem e-mail) — 9 números de 2 provedores (5sim VoIP e HeroSMS), 4 IPs
+  residenciais, 2 canais (navegador restringe com "We restrict certain
+  activity"; a API do app aceita tudo com 200 mas o código não chega).
+  Caminhos mortos: `signup_caa_email` (endpoint removido pelo IG — 404) e
+  e-mail para caixa própria (aceito com 200, entrega nunca chega).
+- **O que falta provar:** entrega em número FÍSICO real (o chip via SMS Gateway
+  for Android) — único canal ainda não testado; e/ou criação assistida
+  (humano cria, a automação faz todo o resto).
 
 ## O que o script NÃO faz (limites e políticas)
 
