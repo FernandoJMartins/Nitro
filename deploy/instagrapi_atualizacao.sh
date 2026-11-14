@@ -64,10 +64,10 @@ except Exception: print("")')"
   # 1) instala com os MESMOS limites do requirements (conflito = precisa de ajuste)
   # 2) testes do adaptador/fingerprint/billing   3) teste real de login (usuário inventado)
   set +e
-  saida="$(docker run --rm -v "$tmp":/src -w /src -e PYTHONPATH=/src "$IMAGEM" sh -c '
+  saida="$(docker run --rm -v "$tmp":/src -w /src -e PYTHONPATH=/src -e PYTHONDONTWRITEBYTECODE=1 "$IMAGEM" sh -c '
     pip install -q -r requirements.txt pytest >/tmp/pip.log 2>&1 || { echo "ETAPA=dependencias"; tail -15 /tmp/pip.log; exit 10; }
     for t in test_instagram_adapter.py test_fingerprint.py; do  # separados: cada um monta seu banco
-      python -m pytest -q $t 2>&1 | tail -15 > /tmp/t.log
+      python -m pytest -q -p no:cacheprovider $t 2>&1 | tail -15 > /tmp/t.log
       grep -Eq "[0-9]+ (failed|errors?)\b" /tmp/t.log && { echo "ETAPA=testes"; echo "$t:"; cat /tmp/t.log; exit 11; }
     done
     python test_billing.py >/tmp/b.log 2>&1 || { echo "ETAPA=testes"; tail -10 /tmp/b.log; exit 11; }
