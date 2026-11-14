@@ -30,8 +30,12 @@ from run_spike import (  # noqa: E402
 )
 
 CHROME = "/usr/bin/google-chrome"
-PROFILE = "/root/chrome-perfil"
 DEBUG_PORT = 9222
+
+# perfil NOVO a cada execução: o perfil persistente acumulou cookies/histórico de
+# dezenas de tentativas e o IG passou a dar rate limit no cadastro — tentativa
+# limpa precisa de identidade de navegador limpa (igual ao teste manual que funcionou)
+PROFILE = f"/root/chrome-perfil-fresco-{datetime.now().strftime('%H%M%S')}"
 
 LOG = logging.getLogger("spike.browser_desktop")
 
@@ -177,6 +181,16 @@ def tentativa(cfg, out) -> bool:
             page.wait_for_timeout(6000)
             shot(page, out, "03_pos_submit")
             dump(page, out, "03_pos_submit")
+            texto_submit = ""
+            try:
+                texto_submit = page.evaluate("() => document.body ? document.body.innerText.slice(0, 1500) : ''")
+            except Exception:  # noqa: BLE001
+                pass
+            for marca in ("Please wait a few minutes", "wait a few minutes",
+                          "try again", "restrict certain activity", "tente novamente"):
+                if marca.lower() in texto_submit.lower():
+                    raise StepError(f"IG respondeu com rate limit: '{marca}' — "
+                                    "esperar o cooldown antes de tentar de novo (nenhum código foi enviado)")
 
             LOG.info("aguardando código do sms-receiver (5sim) — com reenvios na tela...")
             codigo = None
@@ -272,6 +286,8 @@ def tentativa(cfg, out) -> bool:
     finally:
         if chrome is not None:
             chrome.terminate()
+        import shutil  # noqa: PLC0415
+        shutil.rmtree(PROFILE, ignore_errors=True)  # perfil fresco é descartável
         result["terminado_em"] = datetime.now().isoformat()
         (out / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
         print("\n===== RESUMO =====")
