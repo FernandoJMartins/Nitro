@@ -209,6 +209,24 @@ def _bloks_literais(value: str) -> list:
 APP_PROFILE_KEYS = ("app_version", "version_code", "bloks_versioning_id")
 
 
+AP_2SV_APPROVE_OTHER_DEVICE = "com.bloks.www.ap.two_step_verification.approve_from_another_device"
+
+
+def _aprovar_em_outro_aparelho_cls():
+    """Exceção (subclasse de ChallengeError, para o fork não engolir) do pedido
+    de aprovação do login em outro aparelho. Criada sob demanda: o resto do
+    sistema funciona sem a instagrapi instalada."""
+    global AprovarEmOutroAparelho
+    if AprovarEmOutroAparelho is None:
+        from instagrapi.exceptions import ChallengeError  # noqa: PLC0415
+
+        AprovarEmOutroAparelho = type("AprovarEmOutroAparelho", (ChallengeError,), {})
+    return AprovarEmOutroAparelho
+
+
+AprovarEmOutroAparelho = None
+
+
 def _default_client_factory(proxy_url: str | None):
     """Cria um Client instagrapi novo para ESTA conta. Importação tardia: o resto
     do sistema (e os testes) funciona sem a biblioteca instalada."""
@@ -300,6 +318,13 @@ def _default_client_factory(proxy_url: str | None):
             code_context = self.bloks_extract_context_data(entry_result, AP_2SV_CODE_ENTRY)
             if not code_context:
                 code_context = self._extract_context_tolerante(entry_result)
+            if not code_context and AP_2SV_APPROVE_OTHER_DEVICE in json.dumps(entry_result, default=str):
+                # O Instagram não mandou código: quer que o login seja aprovado
+                # no app de um aparelho onde a conta já está logada. O fork não
+                # tem esse fluxo; sem isto o erro final virava "versão desatualizada".
+                raise _aprovar_em_outro_aparelho_cls()(
+                    "approve_from_another_device: o Instagram pediu para aprovar este login em outro aparelho"
+                )
             if not code_context:
                 self._dump_caa_debug(send_result, entry_result)
                 return {"logged_in": False, "reason": "missing code_entry context_data"}
@@ -1047,6 +1072,12 @@ class InstagramAdapter(PlatformAdapter):
             nome = type(exc).__name__
             if nome in _THROTTLE_NAMES:
                 raise _error_from_exception(exc, "login CAA") from exc
+            if nome == "AprovarEmOutroAparelho":
+                raise AdapterError(
+                    "login: o Instagram pediu para APROVAR este login no celular onde a conta já está "
+                    "logada (\"Foi você?\"), e o Nitro ainda não consegue concluir essa aprovação. "
+                    "Conecte esta conta pelo cookie sessionid (Contas → editar → Cookie de sessão)."
+                ) from exc
             if nome == "ClientNeedsUpgradeError":
                 # O Instagram responde "versão desatualizada" também quando a
                 # SENHA está errada (confirmado pelo mantenedor do fork, issue
