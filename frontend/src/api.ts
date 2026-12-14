@@ -721,7 +721,7 @@ export function checkProxy(id: number): Promise<Proxy> {
   return apiSend(`${PUB}/proxies/${id}/check`, "POST");
 }
 
-export type AccountStatus = "rascunho" | "conectando" | "pronta" | "pausada" | "erro";
+export type AccountStatus = "rascunho" | "conectando" | "aprovacao" | "pronta" | "pausada" | "erro";
 
 export interface PubAccount {
   id: number;
@@ -751,6 +751,8 @@ export interface PubAccount {
   ultimo_post_em: string | null;
   ultimo_erro: string | null;
   login_bloqueado_ate?: string | null;
+  // login esperando o dono tocar neste número no celular ("é você?")
+  aprovacao_numero?: string | null;
   criado_em: string;
   proxy: { id: number; nome_interno: string; status: string } | null;
 }
@@ -783,6 +785,11 @@ export function listAccounts(): Promise<PubAccount[]> {
 }
 export function connectAccount(id: number, verificationCode?: string): Promise<PubAccount> {
   return apiSend(`${PUB}/accounts/${id}/connect`, "POST", verificationCode ? { verification_code: verificationCode } : {});
+}
+export function checkAccountApproval(
+  id: number,
+): Promise<{ status: "aguardando" | "aprovado" | "expirado"; numero?: string | null }> {
+  return apiSend(`${PUB}/accounts/${id}/approval`, "POST");
 }
 export function verifyAccountSession(id: number): Promise<{ valida: boolean; motivo: string | null }> {
   return apiSend(`${PUB}/accounts/${id}/verify-session`, "POST");

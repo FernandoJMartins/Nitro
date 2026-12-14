@@ -4,6 +4,7 @@ import { DropdownMenu, MenuItem, Modal, ConfirmDialog, ErrorBanner } from "./Dia
 import {
   checkProxy,
   connectAccount,
+  checkAccountApproval,
   createAccount,
   createCaption,
   createProxy,
@@ -778,6 +779,7 @@ function CaptionsManager({
 const STATUS_BADGE: Record<string, string> = {
   rascunho: "⚪ Rascunho",
   conectando: "🟡 Conectando",
+  aprovacao: "📱 Aprovar no celular",
   pronta: "🟢 Pronta",
   pausada: "⏸️ Pausada",
   erro: "🔴 Erro",
@@ -997,6 +999,88 @@ function minutosRestantes(ate: string | null | undefined, agora: number): number
 }
 
 /** Regras de @ do Instagram: letras, números, ponto e _ (até 30). */
+// Login com "toque no número": mostra o número que o Instagram exibiu e
+// consulta a aprovação sozinho; fecha quando a conta conecta.
+function ApprovalModal({
+  account,
+  onClose,
+  onDone,
+}: {
+  account: PubAccount;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [numero, setNumero] = useState<string | null>(account.aprovacao_numero ?? null);
+  const [estado, setEstado] = useState<"aguardando" | "aprovado" | "expirado">("aguardando");
+  const [erro, setErro] = useState<string | null>(null);
+
+  useEffect(() => {
+    let vivo = true;
+    let timer: number | undefined;
+    async function consultar() {
+      try {
+        const r = await checkAccountApproval(account.id);
+        if (!vivo) return;
+        if (r.numero) setNumero(r.numero);
+        setEstado(r.status);
+        if (r.status === "aprovado") {
+          window.setTimeout(onDone, 1200);
+          return;
+        }
+        if (r.status === "expirado") return;
+      } catch (e) {
+        if (!vivo) return;
+        setErro(String(e));
+        return;
+      }
+      timer = window.setTimeout(consultar, 5000);
+    }
+    timer = window.setTimeout(consultar, 3000);
+    return () => {
+      vivo = false;
+      window.clearTimeout(timer);
+    };
+  }, [account.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <Modal title={`Aprovar login — @${account.username}`} onClose={onClose}>
+      <ErrorBanner error={erro} onClose={() => setErro(null)} />
+      {estado === "aprovado" ? (
+        <p style={{ fontSize: "1.1rem", textAlign: "center" }}>✅ Aprovado! @{account.username} está conectada.</p>
+      ) : estado === "expirado" ? (
+        <p className="hint">
+          O pedido expirou antes da aprovação. Feche e clique em <strong>Conectar</strong> de novo — vai aparecer um
+          número novo.
+        </p>
+      ) : (
+        <>
+          <p className="hint" style={{ marginTop: 0 }}>
+            Abra o Instagram no celular onde <strong>@{account.username}</strong> já está logada. Na notificação
+            “É você tentando entrar?”, toque no número:
+          </p>
+          <div
+            aria-label="número para tocar no celular"
+            style={{ fontSize: "4rem", fontWeight: 800, textAlign: "center", letterSpacing: "0.05em", margin: "8px 0" }}
+          >
+            {numero ?? "…"}
+          </div>
+          <p className="hint" style={{ textAlign: "center" }}>
+            ⏳ Aguardando você tocar… o Nitro conecta sozinho assim que aprovar.
+            <br />
+            Se o celular mostrar outros números (sem o {numero ?? "…"}), é de uma tentativa antiga: feche essa
+            notificação e não toque em “Não fui eu”.
+          </p>
+        </>
+      )}
+      <div className="modal-actions">
+        <button type="button" className="btn ghost" onClick={estado === "aprovado" ? onDone : onClose}>
+          {estado === "aprovado" ? "Fechar" : "Cancelar"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 const USERNAME_OK = /^[A-Za-z0-9._]{1,30}$/;
 
 export default function Accounts() {
@@ -1008,6 +1092,7 @@ export default function Accounts() {
   const [formFor, setFormFor] = useState<PubAccount | "new" | null>(null);
   const [toDelete, setToDelete] = useState<PubAccount | null>(null);
   const [verifPara, setVerifPara] = useState<PubAccount | null>(null);
+  const [aprovPara, setAprovPara] = useState<number | null>(null);
   const [connecting, setConnecting] = useState<number | null>(null);
   const [verifying, setVerifying] = useState<number | null>(null);
   // relógio para a contagem do "Aguarde N min" (trava após 429)
@@ -1059,8 +1144,12 @@ export default function Accounts() {
       refreshAll();
     } catch (e) {
       const msg = String(e);
-      // 2FA/desafio: abre o modal de código de verificação e tenta de novo (login real)
-      if (/challenge|twofactor|two-factor|verifica|2fa|recaptcha/i.test(msg)) {
+      // "toque no número" no celular: modal com o número, aprova sozinho
+      if (/aprovação no celular|toque em \d/i.test(msg)) {
+        setError(null);
+        setAprovPara(a.id);
+      } else if (/challenge|twofactor|two-factor|verifica|2fa|recaptcha/i.test(msg)) {
+        // 2FA/desafio: abre o modal de código de verificação e tenta de novo (login real)
         setVerifPara(a);
       } else {
         setError(msg);
@@ -1168,9 +1257,16 @@ export default function Accounts() {
                 </span>
                 {a.fingerprint_resumo && <span>🎭 {a.fingerprint_resumo}</span>}
               </div>
-              {a.ultimo_erro && <div className="meta" style={{ color: "var(--danger)" }}>⚠ {a.ultimo_erro}</div>}
+              {a.ultimo_erro && !a.aprovacao_numero && (
+                <div className="meta" style={{ color: "var(--danger)" }}>⚠ {a.ultimo_erro}</div>
+              )}
             </div>
             <div className="card-actions" style={{ flexWrap: "wrap" }}>
+              {a.aprovacao_numero && (
+                <button className="btn primary sm" onClick={() => setAprovPara(a.id)}>
+                  📱 Tocar {a.aprovacao_numero} no celular
+                </button>
+              )}
               {(() => {
                 const travado = minutosRestantes(a.login_bloqueado_ate, agora);
                 return (
@@ -1295,6 +1391,20 @@ export default function Accounts() {
             });
           }}
           onClose={() => setToDelete(null)}
+        />
+      )}
+      {aprovPara !== null && accounts.find((x) => x.id === aprovPara) && (
+        <ApprovalModal
+          key={`${aprovPara}-${accounts.find((x) => x.id === aprovPara)?.aprovacao_numero ?? ""}`}
+          account={accounts.find((x) => x.id === aprovPara)!}
+          onClose={() => {
+            setAprovPara(null);
+            refreshAll();
+          }}
+          onDone={() => {
+            setAprovPara(null);
+            refreshAll();
+          }}
         />
       )}
       {verifPara && (

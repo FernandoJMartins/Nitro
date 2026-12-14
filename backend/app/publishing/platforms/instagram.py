@@ -27,6 +27,7 @@ de tentar burlar o desafio.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 import logging
 import math
 import os
@@ -209,22 +210,16 @@ def _bloks_literais(value: str) -> list:
 APP_PROFILE_KEYS = ("app_version", "version_code", "bloks_versioning_id")
 
 
-AP_2SV_APPROVE_OTHER_DEVICE = "com.bloks.www.ap.two_step_verification.approve_from_another_device"
-
-
-def _aprovar_em_outro_aparelho_cls():
-    """Exceção (subclasse de ChallengeError, para o fork não engolir) do pedido
-    de aprovação do login em outro aparelho. Criada sob demanda: o resto do
-    sistema funciona sem a instagrapi instalada."""
-    global AprovarEmOutroAparelho
-    if AprovarEmOutroAparelho is None:
-        from instagrapi.exceptions import ChallengeError  # noqa: PLC0415
-
-        AprovarEmOutroAparelho = type("AprovarEmOutroAparelho", (ChallengeError,), {})
-    return AprovarEmOutroAparelho
-
-
-AprovarEmOutroAparelho = None
+def _pendente_aprovacao(blob: str | None) -> dict | None:
+    """O pending_login_data é de "aprovar no outro aparelho"? (senão é o
+    estado de client do desafio por código)."""
+    if not blob:
+        return None
+    try:
+        dados = json.loads(blob)
+    except (ValueError, TypeError):
+        return None
+    return dados if isinstance(dados, dict) and dados.get("tipo") == "aprovacao" else None
 
 
 def _default_client_factory(proxy_url: str | None):
@@ -318,13 +313,15 @@ def _default_client_factory(proxy_url: str | None):
             code_context = self.bloks_extract_context_data(entry_result, AP_2SV_CODE_ENTRY)
             if not code_context:
                 code_context = self._extract_context_tolerante(entry_result)
-            if not code_context and AP_2SV_APPROVE_OTHER_DEVICE in json.dumps(entry_result, default=str):
-                # O Instagram não mandou código: quer que o login seja aprovado
-                # no app de um aparelho onde a conta já está logada. O fork não
-                # tem esse fluxo; sem isto o erro final virava "versão desatualizada".
-                raise _aprovar_em_outro_aparelho_cls()(
-                    "approve_from_another_device: o Instagram pediu para aprovar este login em outro aparelho"
-                )
+            if not code_context:
+                # Sem código: o Instagram quer o login APROVADO no celular onde a
+                # conta já está logada ("toque no número"). O fork não tem esse
+                # fluxo — abre a tela, lê o número e sobe para o adapter.
+                from . import instagram_aprovacao  # noqa: PLC0415
+
+                aprovacao = instagram_aprovacao.abrir_tela(self, entry_result, domain=domain)
+                if aprovacao:
+                    raise instagram_aprovacao.erro_aprovacao(aprovacao)
             if not code_context:
                 self._dump_caa_debug(send_result, entry_result)
                 return {"logged_in": False, "reason": "missing code_entry context_data"}
@@ -1053,11 +1050,12 @@ class InstagramAdapter(PlatformAdapter):
         # anexado (pending_login_data) para o retry reusar os MESMOS device ids
         # — senão o Instagram emite um código novo e o código digitado não vale.
         caa = self._client_factory(build_proxy_url(self._proxy))
-        if ctx.pending_login_data:
+        pendente_codigo = ctx.pending_login_data if _pendente_aprovacao(ctx.pending_login_data) is None else None
+        if pendente_codigo:
             # retry do desafio: reidrata o estado salvo da tentativa anterior
             # (o fork recomenda "retry login after saving client settings").
             try:
-                caa.set_settings(json.loads(ctx.pending_login_data))
+                caa.set_settings(json.loads(pendente_codigo))
                 logger.info("login CAA: reusando estado do desafio anterior")
             except Exception as exc:  # noqa: BLE001 — blob ilegível: segue com client novo
                 logger.warning("estado pendente de login ilegível: %s", exc)
@@ -1072,12 +1070,20 @@ class InstagramAdapter(PlatformAdapter):
             nome = type(exc).__name__
             if nome in _THROTTLE_NAMES:
                 raise _error_from_exception(exc, "login CAA") from exc
-            if nome == "AprovarEmOutroAparelho":
-                raise AdapterError(
-                    "login: o Instagram pediu para APROVAR este login no celular onde a conta já está "
-                    "logada (\"Foi você?\"), e o Nitro ainda não consegue concluir essa aprovação. "
-                    "Conecte esta conta pelo cookie sessionid (Contas → editar → Cookie de sessão)."
-                ) from exc
+            if nome == "AprovacaoPendente":
+                dados = getattr(exc, "aprovacao", {}) or {}
+                numero = dados.get("numero") or "?"
+                erro = SessionExpiredError(
+                    f"login: o Instagram pediu aprovação no celular — abra o Instagram no aparelho onde "
+                    f"@{ctx.account_username} já está logada e toque em {numero}."
+                )
+                erro.pending_login_data = json.dumps({
+                    "tipo": "aprovacao",
+                    **dados,
+                    "settings": caa.get_settings(),
+                    "criado_em": datetime.now(timezone.utc).isoformat(),
+                })
+                raise erro from exc
             if nome == "ClientNeedsUpgradeError":
                 # O Instagram responde "versão desatualizada" também quando a
                 # SENHA está errada (confirmado pelo mantenedor do fork, issue
@@ -1091,7 +1097,7 @@ class InstagramAdapter(PlatformAdapter):
             desafiou = (
                 nome in {"ChallengeRequired", "TwoFactorRequired"}
                 or "code_entry" in str(exc)
-                or (ctx.pending_login_data and nome not in _SESSION_EXPIRED_NAMES)
+                or (pendente_codigo and nome not in _SESSION_EXPIRED_NAMES)
             )
             if desafiou:
                 erro = SessionExpiredError(
@@ -1171,6 +1177,29 @@ class InstagramAdapter(PlatformAdapter):
             "rejeitadas pelo login legado (needs_upgrade) — o login legado foi "
             "descontinuado pelo Instagram; use a senha pelo fluxo CAA ou o cookie sessionid"
         )
+
+    def confirmar_aprovacao(self, ctx: PublishContext) -> str | None:
+        """Consulta se o dono aprovou o login no celular. Devolve a sessão
+        serializada quando aprovado, None enquanto aguarda. Reusa o MESMO
+        aparelho (settings) da tentativa que gerou o número."""
+        from . import instagram_aprovacao  # noqa: PLC0415
+
+        pendente = _pendente_aprovacao(ctx.pending_login_data)
+        if pendente is None:
+            raise AdapterError("nenhuma aprovação pendente para esta conta")
+        cliente = self._client_factory(build_proxy_url(self._proxy))
+        cliente.set_settings(pendente.get("settings") or {})
+        try:
+            estado = instagram_aprovacao.verificar(cliente, pendente)
+        except instagram_aprovacao.AprovacaoFalhou as exc:
+            raise AdapterError(f"login: {exc}") from exc
+        except Exception as exc:  # noqa: BLE001 — mapeado para o contrato do núcleo
+            raise _error_from_exception(exc, "aprovação") from exc
+        if estado != "aprovado":
+            return None
+        self._client = cliente
+        logger.info("login aprovado no outro aparelho")
+        return self._serialize_session(cliente)
 
     def login_with_sessionid(self, ctx: PublishContext) -> str | None:
         """Login via cookie de sessão (sessionid) colado do navegador.

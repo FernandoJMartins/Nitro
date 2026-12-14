@@ -147,6 +147,32 @@ class Account(Base):
         return ate if ate > datetime.now(timezone.utc) else None
 
     @property
+    def aprovacao_pendente(self) -> dict | None:
+        """Login esperando o dono tocar no número no celular (ainda válido)."""
+        import json  # noqa: PLC0415
+        from datetime import timedelta  # noqa: PLC0415
+
+        from .platforms.instagram_aprovacao import VALIDADE_MIN  # noqa: PLC0415
+
+        if not self.pending_login_data:
+            return None
+        try:
+            dados = json.loads(self.pending_login_data)
+            if dados.get("tipo") != "aprovacao":
+                return None
+            criado = datetime.fromisoformat(dados["criado_em"])
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return None
+        if datetime.now(timezone.utc) - criado > timedelta(minutes=VALIDADE_MIN):
+            return None
+        return dados
+
+    @property
+    def aprovacao_numero(self) -> str | None:
+        p = self.aprovacao_pendente
+        return (p.get("numero") or "?") if p else None
+
+    @property
     def senha_configurada(self) -> bool:
         return bool(self.senha_enc)
 

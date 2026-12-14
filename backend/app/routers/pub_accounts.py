@@ -357,11 +357,55 @@ def connect_account(
         pending = getattr(exc, "pending_login_data", None)
         if pending:
             account.pending_login_data = pending
-        raise _fail_connect(account, db, exc, 400) from exc
+        http = _fail_connect(account, db, exc, 400)
+        if account.aprovacao_pendente:
+            # "toque no número" no celular: a tela mostra o número e consulta
+            # POST /accounts/{id}/approval até aprovar.
+            account.status = "aprovacao"
+            db.commit()
+        raise http from exc
     finally:
         adapter.close()
     db.refresh(account)
     return account
+
+
+@router.post("/accounts/{account_id}/approval")
+def check_account_approval(account_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Consulta se o dono tocou no número no celular; quando aprovado, salva a
+    sessão e a conta fica pronta. Chamado pela tela a cada poucos segundos."""
+    account = _get_account(db, user, account_id)
+    if not account.pending_login_data or '"aprovacao"' not in account.pending_login_data:
+        raise HTTPException(409, "Nenhuma aprovação pendente para esta conta — clique em Conectar.")
+    pendente = account.aprovacao_pendente
+    if pendente is None:
+        account.pending_login_data = None
+        if account.status == "aprovacao":
+            account.status = "erro"
+            account.ultimo_erro = "Falha ao conectar: o pedido de aprovação no celular expirou — clique em Conectar de novo."
+            account.ultimo_erro_em = datetime.now(timezone.utc)
+        db.commit()
+        return {"status": "expirado"}
+    adapter = adapter_for_platform(account.platform, _proxy_dict(account.proxy))
+    try:
+        adapter.open()
+        sessao = adapter.confirmar_aprovacao(_connect_ctx(account))
+    except (SessionExpiredError, AdapterError) as exc:
+        account.pending_login_data = None
+        raise _fail_connect(account, db, exc, 400) from exc
+    finally:
+        adapter.close()
+    if not sessao:
+        return {"status": "aguardando", "numero": pendente.get("numero")}
+    account.session_data = sessao
+    account.pending_login_data = None
+    account.status = "pronta"
+    account.automation_status = "ociosa"
+    account.ultimo_erro = None
+    account.ultimo_erro_em = None
+    account.ultimo_acesso_em = datetime.now(timezone.utc)
+    db.commit()
+    return {"status": "aprovado"}
 
 
 @router.post("/accounts/{account_id}/verify-session")

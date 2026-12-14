@@ -163,6 +163,7 @@ class AccountOut(BaseModel):
     ultimo_erro: str | None
     ultimo_erro_em: datetime | None
     login_bloqueado_ate: datetime | None = None
+    aprovacao_numero: str | None = None
     criado_em: datetime
     proxy: ProxyOutBase | None = None
 
