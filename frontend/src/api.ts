@@ -411,6 +411,10 @@ export interface AIResult {
 export function generateAI(phrase_type_id: number, quantidade: number, instrucao_extra?: string): Promise<AIResult> {
   return apiSend(`${V1}/phrases/ai`, "POST", { phrase_type_id, quantidade, instrucao_extra });
 }
+// Várias frases coladas de uma vez: separadas por ";" ou uma por linha.
+export function importPhrases(phrase_type_id: number, texto: string): Promise<{ criadas: number; repetidas: number }> {
+  return apiSend(`${V1}/phrases/import`, "POST", { phrase_type_id, texto });
+}
 export function bulkSavePhrases(phrase_type_id: number, textos: string[]): Promise<Phrase[]> {
   return apiSend(`${V1}/phrases/bulk-save`, "POST", { phrase_type_id, textos, origem: "ia" });
 }

@@ -12,6 +12,8 @@ from ..database import get_db
 from ..deps import get_current_user
 from ..models import Phrase, PhraseType, User
 from ..schemas import (
+    PhraseImport,
+    PhraseImportOut,
     AIGenerateRequest,
     AIGenerateResponse,
     PhraseBulkSave,
@@ -143,6 +145,45 @@ def bulk_save_phrases(body: PhraseBulkSave, db: Session = Depends(get_db), user:
     for ph in criadas:
         db.refresh(ph)
     return criadas
+
+
+def dividir_frases(texto: str) -> list[str]:
+    """Separa um bloco colado em frases: por ";" ou por linha. Tira espaços,
+    vazios e aspas soltas nas pontas (bloco colado entre aspas)."""
+    frases = []
+    for linha in texto.replace("\r", "\n").split("\n"):
+        for parte in linha.split(";"):
+            t = parte.strip()
+            if t.count('"') % 2 == 1:  # aspa sem par = sobra do bloco entre aspas
+                t = t.strip('"').strip()
+            elif len(t) > 1 and t.count('"') == 2 and t[0] == t[-1] == '"':  # frase inteira entre aspas
+                t = t[1:-1].strip()
+            if t:
+                frases.append(t)
+    return frases
+
+
+@router.post("/phrases/import", response_model=PhraseImportOut)
+def import_phrases(body: PhraseImport, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Importa várias frases de uma vez (separadas por ";" ou uma por linha)
+    para a pasta; as que já existem nela são ignoradas."""
+    _owned_type(db, body.phrase_type_id, user.id)
+    frases = dividir_frases(body.texto)
+    if not frases:
+        raise HTTPException(status_code=400, detail="Nenhuma frase encontrada — separe as frases com ; ou uma por linha.")
+    existentes = set(
+        db.scalars(select(Phrase.texto).where(Phrase.user_id == user.id, Phrase.phrase_type_id == body.phrase_type_id))
+    )
+    criadas = repetidas = 0
+    for t in frases:
+        if t in existentes:
+            repetidas += 1
+            continue
+        existentes.add(t)
+        db.add(Phrase(user_id=user.id, phrase_type_id=body.phrase_type_id, texto=t, origem="manual"))
+        criadas += 1
+    db.commit()
+    return {"criadas": criadas, "repetidas": repetidas}
 
 
 @router.delete("/phrases/{phrase_id}", status_code=204)

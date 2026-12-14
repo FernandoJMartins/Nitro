@@ -3,6 +3,7 @@ import { ConfirmDialog, Modal, NameDialog, ErrorBanner } from "./Dialog";
 import {
   bulkSavePhrases,
   createPhrase,
+  importPhrases,
   createPhraseType,
   deletePhrase,
   deletePhraseType,
@@ -72,6 +73,11 @@ export default function Phrases() {
   const [dialog, setDialog] = useState<Dialog>(null);
 
   const [newPhrase, setNewPhrase] = useState("");
+  // colar várias de uma vez (separadas por ";" ou uma por linha)
+  const [colarAberto, setColarAberto] = useState(false);
+  const [colarTexto, setColarTexto] = useState("");
+  const [colarInfo, setColarInfo] = useState<string | null>(null);
+  const [colando, setColando] = useState(false);
 
   // IA
   const [aiOpen, setAiOpen] = useState(false);
@@ -168,6 +174,29 @@ export default function Phrases() {
       await loadPhrases(selected);
     } catch (e) {
       setError(String(e));
+    }
+  }
+
+  const colarQtd = colarTexto
+    .split(/[;\n]/)
+    .map((t) => t.trim().replace(/^"|"$/g, "").trim())
+    .filter(Boolean).length;
+
+  async function onImportar() {
+    if (selected == null || !colarTexto.trim() || colando) return;
+    setColando(true);
+    setError(null);
+    try {
+      const r = await importPhrases(selected, colarTexto);
+      setColarInfo(
+        `✅ ${r.criadas} frase(s) adicionada(s)` + (r.repetidas ? ` · ${r.repetidas} já existia(m) na pasta` : ""),
+      );
+      setColarTexto("");
+      await loadPhrases(selected);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setColando(false);
     }
   }
 
@@ -275,7 +304,46 @@ export default function Phrases() {
             <button className="btn primary" onClick={onAddPhrase} disabled={!newPhrase.trim()}>
               ＋ Frase
             </button>
+            <button
+              className="btn"
+              onClick={() => {
+                setColarAberto((v) => !v);
+                setColarInfo(null);
+              }}
+            >
+              📋 Colar várias
+            </button>
           </div>
+          {colarAberto && (
+            <div className="ai-box">
+              <div className="ai-head">
+                <span>📋 Colar várias frases em {tipoAtual.nome}</span>
+                <button className="modal-close" aria-label="Fechar" onClick={() => setColarAberto(false)}>
+                  ×
+                </button>
+              </div>
+              <p className="hint" style={{ marginTop: 0 }}>
+                Separe as frases com <strong>;</strong> ou coloque <strong>uma por linha</strong>. As que já estão na
+                pasta são ignoradas.
+              </p>
+              <textarea
+                rows={8}
+                style={{ width: "100%", boxSizing: "border-box" }}
+                placeholder={"Frase um; Frase dois; Frase três\nou uma por linha…"}
+                value={colarTexto}
+                onChange={(e) => {
+                  setColarTexto(e.target.value);
+                  setColarInfo(null);
+                }}
+              />
+              <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
+                <button className="btn primary" onClick={onImportar} disabled={!colarQtd || colando}>
+                  {colando ? "Importando…" : `Importar ${colarQtd || ""} frase(s)`}
+                </button>
+                {colarInfo && <span className="hint">{colarInfo}</span>}
+              </div>
+            </div>
+          )}
 
           {/* IA recolhida por padrão */}
           {!aiOpen ? (

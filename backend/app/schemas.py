@@ -135,6 +135,16 @@ class AIGenerateResponse(BaseModel):
     baseado_em: int  # quantas frases existentes serviram de exemplo
 
 
+class PhraseImport(BaseModel):
+    phrase_type_id: int
+    texto: str
+
+
+class PhraseImportOut(BaseModel):
+    criadas: int
+    repetidas: int
+
+
 class PhraseBulkSave(BaseModel):
     phrase_type_id: int
     textos: list[str]
