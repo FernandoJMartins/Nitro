@@ -1,7 +1,8 @@
 """Contas/perfis, proxies, configuração global, legendas, áudios e stories (Seções 2-3, 13-16)."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import json
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -370,6 +371,30 @@ def connect_account(
     return account
 
 
+def _aprovacao_recente(pending: str | None) -> bool:
+    """Pedido de aprovação já fora da validade, mas ainda dentro da última chance."""
+    from ..publishing.platforms.instagram_aprovacao import ULTIMA_CHANCE_MIN  # noqa: PLC0415
+
+    try:
+        dados = json.loads(pending or "")
+        criado = datetime.fromisoformat(dados["criado_em"])
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return False
+    if dados.get("tipo") != "aprovacao":
+        return False
+    return datetime.now(timezone.utc) - criado <= timedelta(minutes=ULTIMA_CHANCE_MIN)
+
+
+def _aprovacao_expirada(account: Account, db: Session) -> dict:
+    account.pending_login_data = None
+    if account.status == "aprovacao":
+        account.status = "erro"
+        account.ultimo_erro = "Falha ao conectar: o pedido de aprovação no celular expirou — clique em Conectar de novo."
+        account.ultimo_erro_em = datetime.now(timezone.utc)
+    db.commit()
+    return {"status": "expirado"}
+
+
 @router.post("/accounts/{account_id}/approval")
 def check_account_approval(account_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Consulta se o dono tocou no número no celular; quando aprovado, salva a
@@ -378,14 +403,9 @@ def check_account_approval(account_id: int, user: User = Depends(get_current_use
     if not account.pending_login_data or '"aprovacao"' not in account.pending_login_data:
         raise HTTPException(409, "Nenhuma aprovação pendente para esta conta — clique em Conectar.")
     pendente = account.aprovacao_pendente
-    if pendente is None:
-        account.pending_login_data = None
-        if account.status == "aprovacao":
-            account.status = "erro"
-            account.ultimo_erro = "Falha ao conectar: o pedido de aprovação no celular expirou — clique em Conectar de novo."
-            account.ultimo_erro_em = datetime.now(timezone.utc)
-        db.commit()
-        return {"status": "expirado"}
+    ultima_chance = pendente is None and _aprovacao_recente(account.pending_login_data)
+    if pendente is None and not ultima_chance:
+        return _aprovacao_expirada(account, db)
     adapter = adapter_for_platform(account.platform, _proxy_dict(account.proxy))
     try:
         adapter.open()
@@ -396,6 +416,8 @@ def check_account_approval(account_id: int, user: User = Depends(get_current_use
     finally:
         adapter.close()
     if not sessao:
+        if ultima_chance:
+            return _aprovacao_expirada(account, db)
         return {"status": "aguardando", "numero": pendente.get("numero")}
     account.session_data = sessao
     account.pending_login_data = None

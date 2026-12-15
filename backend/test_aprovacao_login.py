@@ -328,12 +328,13 @@ def test_api_aprovacao_expirada(api, monkeypatch):
     monkeypatch.setattr(pub_accounts, "adapter_for_platform", lambda *a, **k: _FakeAdapter())
     db = SessionLocal()
     a = db.get(Account, acc)
-    a.pending_login_data = _pend(minutos_atras=10)
+    a.pending_login_data = _pend(minutos_atras=40)
     a.status = "aprovacao"
     db.commit()
     db.close()
     conta = next(x for x in c.get("/api/v1/publishing/accounts", headers=h).json() if x["id"] == acc)
     assert conta["aprovacao_numero"] is None
+    _FakeAdapter.resultado = json.dumps({"authorization_data": {"ds_user_id": "1"}})  # nem consulta
     r = c.post(f"/api/v1/publishing/accounts/{acc}/approval", headers=h)
     assert r.json()["status"] == "expirado"
     db = SessionLocal()
@@ -345,3 +346,58 @@ def test_api_aprovacao_sem_pendencia(api):
     c, h, acc = api
     r = c.post(f"/api/v1/publishing/accounts/{acc}/approval", headers=h)
     assert r.status_code == 409
+
+
+def _pendurar(acc, pend):
+    db = SessionLocal()
+    a = db.get(Account, acc)
+    a.pending_login_data = pend
+    a.status = "aprovacao"
+    a.session_data = None
+    db.commit()
+    db.close()
+
+
+def test_validade_cobre_ida_e_volta_ao_instagram():
+    from app.publishing.platforms import instagram_aprovacao as ap
+    assert ap.VALIDADE_MIN >= 10
+
+
+def test_api_aprovacao_vencida_ainda_confere_uma_ultima_vez(api, monkeypatch):
+    """Celular: o navegador congela enquanto a pessoa está no Instagram; ao
+    voltar, a tela consulta já vencida — se ela aprovou nesse meio tempo, conecta."""
+    c, h, acc = api
+    monkeypatch.setattr(pub_accounts, "adapter_for_platform", lambda *a, **k: _FakeAdapter())
+    _pendurar(acc, _pend(minutos_atras=15))
+    _FakeAdapter.resultado = json.dumps({"authorization_data": {"ds_user_id": "1"}})
+    r = c.post(f"/api/v1/publishing/accounts/{acc}/approval", headers=h)
+    assert r.json()["status"] == "aprovado"
+    db = SessionLocal()
+    a = db.get(Account, acc)
+    assert a.status == "pronta" and a.session_data and a.pending_login_data is None
+    db.close()
+
+
+def test_api_aprovacao_vencida_sem_aprovar_expira(api, monkeypatch):
+    c, h, acc = api
+    monkeypatch.setattr(pub_accounts, "adapter_for_platform", lambda *a, **k: _FakeAdapter())
+    _pendurar(acc, _pend(minutos_atras=15))
+    _FakeAdapter.resultado = None
+    r = c.post(f"/api/v1/publishing/accounts/{acc}/approval", headers=h)
+    assert r.json()["status"] == "expirado"
+    db = SessionLocal()
+    a = db.get(Account, acc)
+    assert a.status == "erro" and a.pending_login_data is None
+    db.close()
+
+
+def test_api_aprovacao_sem_numero_fui_eu(api, monkeypatch):
+    """Variante "Foi você? Fui eu / Não fui eu": a tela não tem número."""
+    c, h, acc = api
+    monkeypatch.setattr(pub_accounts, "adapter_for_platform", lambda *a, **k: _FakeAdapter())
+    pend = json.loads(_pend())
+    pend["numero"] = None
+    _pendurar(acc, json.dumps(pend))
+    _FakeAdapter.resultado = None
+    r = c.post(f"/api/v1/publishing/accounts/{acc}/approval", headers=h)
+    assert r.json() == {"status": "aguardando", "numero": None}

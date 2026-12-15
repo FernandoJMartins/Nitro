@@ -21,7 +21,10 @@ APP_TELA = "com.bloks.www.ap.two_step_verification.approve_from_another_device"
 APP_CONSULTA = "com.bloks.www.two_step_verification.has_been_allowed.async"
 APP_FINAL = "com.bloks.www.ap.two_step_verification.approve_from_another_device_async"
 QPL_MARKER = 36707139
-VALIDADE_MIN = 5  # o pedido no celular expira; depois disso, nova tentativa
+VALIDADE_MIN = 10  # a tela do Nitro mostra o pedido como ativo por esse tempo
+# Depois disso ainda se confere UMA vez antes de dar por expirado: no celular o
+# navegador congela enquanto a pessoa está no Instagram tocando em "Fui eu".
+ULTIMA_CHANCE_MIN = 30
 
 _NUMERO = re.compile(r"(?:toque em|tap|toca en)\s+(\d{1,3})\b", re.IGNORECASE)
 

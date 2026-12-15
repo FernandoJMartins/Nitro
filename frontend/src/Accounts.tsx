@@ -1010,7 +1010,9 @@ function ApprovalModal({
   onClose: () => void;
   onDone: () => void;
 }) {
-  const [numero, setNumero] = useState<string | null>(account.aprovacao_numero ?? null);
+  const [numero, setNumero] = useState<string | null>(
+    account.aprovacao_numero && account.aprovacao_numero !== "?" ? account.aprovacao_numero : null,
+  );
   const [estado, setEstado] = useState<"aguardando" | "aprovado" | "expirado">("aguardando");
   const [erro, setErro] = useState<string | null>(null);
 
@@ -1021,7 +1023,7 @@ function ApprovalModal({
       try {
         const r = await checkAccountApproval(account.id);
         if (!vivo) return;
-        if (r.numero) setNumero(r.numero);
+        if (r.numero && r.numero !== "?") setNumero(r.numero);
         setEstado(r.status);
         if (r.status === "aprovado") {
           window.setTimeout(onDone, 1200);
@@ -1036,9 +1038,20 @@ function ApprovalModal({
       timer = window.setTimeout(consultar, 5000);
     }
     timer = window.setTimeout(consultar, 3000);
+    // No celular o navegador congela enquanto a pessoa está no Instagram tocando
+    // "Fui eu": ao voltar para o Nitro, consulta na hora.
+    function voltou() {
+      if (document.visibilityState !== "visible" || !vivo) return;
+      window.clearTimeout(timer);
+      consultar();
+    }
+    document.addEventListener("visibilitychange", voltou);
+    window.addEventListener("focus", voltou);
     return () => {
       vivo = false;
       window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", voltou);
+      window.removeEventListener("focus", voltou);
     };
   }, [account.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1052,7 +1065,7 @@ function ApprovalModal({
           O pedido expirou antes da aprovação. Feche e clique em <strong>Conectar</strong> de novo — vai aparecer um
           número novo.
         </p>
-      ) : (
+      ) : numero ? (
         <>
           <p className="hint" style={{ marginTop: 0 }}>
             Abra o Instagram no celular onde <strong>@{account.username}</strong> já está logada. Na notificação
@@ -1062,13 +1075,26 @@ function ApprovalModal({
             aria-label="número para tocar no celular"
             style={{ fontSize: "4rem", fontWeight: 800, textAlign: "center", letterSpacing: "0.05em", margin: "8px 0" }}
           >
-            {numero ?? "…"}
+            {numero}
           </div>
           <p className="hint" style={{ textAlign: "center" }}>
-            ⏳ Aguardando você tocar… o Nitro conecta sozinho assim que aprovar.
+            ⏳ Aguardando você tocar… depois volte para esta tela — o Nitro conecta sozinho.
             <br />
-            Se o celular mostrar outros números (sem o {numero ?? "…"}), é de uma tentativa antiga: feche essa
-            notificação e não toque em “Não fui eu”.
+            Se o celular mostrar outros números (sem o {numero}), é de uma tentativa antiga: feche essa notificação e
+            não toque em “Não fui eu”.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="hint" style={{ marginTop: 0 }}>
+            Abra o Instagram no celular onde <strong>@{account.username}</strong> já está logada. Na notificação
+            “É você tentando entrar?”, toque em:
+          </p>
+          <div style={{ fontSize: "2.2rem", fontWeight: 800, textAlign: "center", margin: "8px 0" }}>✅ Fui eu</div>
+          <p className="hint" style={{ textAlign: "center" }}>
+            ⏳ Aguardando você aprovar… depois volte para esta tela — o Nitro conecta sozinho.
+            <br />
+            Não toque em “Não fui eu”.
           </p>
         </>
       )}
@@ -1264,7 +1290,7 @@ export default function Accounts() {
             <div className="card-actions" style={{ flexWrap: "wrap" }}>
               {a.aprovacao_numero && (
                 <button className="btn primary sm" onClick={() => setAprovPara(a.id)}>
-                  📱 Tocar {a.aprovacao_numero} no celular
+                  📱 {a.aprovacao_numero === "?" ? "Aprovar (Fui eu)" : `Tocar ${a.aprovacao_numero}`} no celular
                 </button>
               )}
               {(() => {
