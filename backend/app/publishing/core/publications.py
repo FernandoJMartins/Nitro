@@ -131,9 +131,11 @@ def execute_publication(db: Session, publication: Publication) -> None:
             account.status = "erro"
             account.automation_status = "pausada"
             publication.tentativas = max(publication.tentativas, MAX_TENTATIVAS)
+            motivo = getattr(adapter, "motivo_sessao", None)
             _fail_or_retry(
                 db, publication, account,
-                "Sessão caiu — reconecte a conta (o Nitro não entra sozinho com a senha).",
+                "Sessão caiu — reconecte a conta (o Nitro não entra sozinho com a senha)."
+                + (f" Motivo: {motivo}" if motivo else ""),
             )
             return
 

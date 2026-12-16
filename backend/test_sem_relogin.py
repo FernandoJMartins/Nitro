@@ -7,6 +7,7 @@ Nitro seguiu tentando com a senha antiga. Sessão caída = conta para e pede
 reconexão manual.
 """
 import os
+import uuid
 from datetime import datetime, timezone
 
 os.environ["DATABASE_URL"] = "sqlite:///./_smoke_relogin.db"
@@ -38,6 +39,7 @@ class _SessaoCaida(PlatformAdapter):
         pass
 
     def check_session(self, ctx):
+        self.motivo_sessao = "LoginRequired: login_required"
         return False
 
     def login(self, ctx):
@@ -63,7 +65,7 @@ def pub(monkeypatch):
     monkeypatch.setitem(publications.ADAPTERS, "instagram", _SessaoCaida)
     _SessaoCaida.logins = 0
     db = SessionLocal()
-    conta = Account(user_id=1, nome_interno="A", username="perfil_a", status="pronta",
+    conta = Account(user_id=1, nome_interno="A", username=f"perfil_{uuid.uuid4().hex[:8]}", status="pronta",
                     automation_status="ociosa", session_data='{"velha": 1}')
     conta.senha_enc = "qualquer"
     db.add(conta)
@@ -88,3 +90,12 @@ def test_sessao_caida_nao_tenta_senha_e_pausa_conta(pub):
     assert conta.status == "erro" and conta.automation_status == "pausada"
     assert "reconecte" in (conta.ultimo_erro or "").lower()
     assert p.status == "FAILED"  # sem novas tentativas: cada uma seria outro login
+
+
+def test_motivo_real_da_queda_fica_registrado(pub):
+    """Sem o motivo não dá para saber se o Instagram derrubou a sessão ou se
+    foi só uma falha de rede/proxy na checagem."""
+    db, p, conta = pub
+    execute_publication(db, p)
+    db.refresh(conta)
+    assert "LoginRequired: login_required" in conta.ultimo_erro

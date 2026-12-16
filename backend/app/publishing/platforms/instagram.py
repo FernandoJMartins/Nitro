@@ -1224,14 +1224,20 @@ class InstagramAdapter(PlatformAdapter):
 
     def check_session(self, ctx: PublishContext) -> bool:
         """Valida a sessão persistida com uma chamada REAL de rede — não apenas a presença do blob."""
+        self.motivo_sessao = None
         if not ctx.session_data:
+            self.motivo_sessao = "sem sessão salva"
             return False
         self._ensure_client()
         try:
             self._hydrate_session(ctx.session_data)
             feed = self._client.get_timeline_feed()
             return bool(feed is not None)
-        except Exception:  # noqa: BLE001 — qualquer falha aqui = sessão inválida
+        except Exception as exc:  # noqa: BLE001 — qualquer falha aqui = sessão inválida
+            # guarda o motivo real: Instagram derrubou (login_required/challenge)
+            # ou só falhou a rede/proxy na checagem?
+            self.motivo_sessao = f"{type(exc).__name__}: {str(exc)[:200]}"
+            logger.warning("check_session @%s falhou: %s", ctx.account_username, self.motivo_sessao)
             return False
 
     def create_reel(self, ctx: PublishContext) -> None:
