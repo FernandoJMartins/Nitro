@@ -125,10 +125,17 @@ def execute_publication(db: Session, publication: Publication) -> None:
     try:
         adapter.open()
         if not adapter.check_session(ctx):
-            account.session_data = adapter.login(ctx)
-            account.ultimo_acesso_em = datetime.now(timezone.utc)
-            db.commit()
-            ctx.session_data = account.session_data
+            # NUNCA entra com a senha sozinho: cada post agendado virava um login
+            # (×3 tentativas) e o Instagram tratou como tentativa de invasão
+            # (2026-12-15). Sessão caída = conta para e pede reconexão manual.
+            account.status = "erro"
+            account.automation_status = "pausada"
+            publication.tentativas = max(publication.tentativas, MAX_TENTATIVAS)
+            _fail_or_retry(
+                db, publication, account,
+                "Sessão caiu — reconecte a conta (o Nitro não entra sozinho com a senha).",
+            )
+            return
 
         if content.kind == "story":
             adapter.create_story(ctx)
