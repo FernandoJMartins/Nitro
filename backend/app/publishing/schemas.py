@@ -410,6 +410,14 @@ class CalendarItem(BaseModel):
     status: str
     scheduled_at: datetime
     caminho: str
+    quando: datetime  # quando postou/falhou; senão, o horário marcado
+    legenda: str | None = None
+    erro: str | None = None
+    parado: bool = False  # na fila, mas o perfil está desconectado/pausado
+    tem_arquivo: bool = False  # False = vídeo já apagado (só resta a miniatura)
+    views: int | None = None  # None = ainda não consultado
+    curtidas: int | None = None
+    views_em: datetime | None = None
 
 
 class AccountErrorOut(BaseModel):

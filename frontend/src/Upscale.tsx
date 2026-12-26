@@ -192,10 +192,10 @@ function HistoryView({ refreshKey }: { refreshKey: number }) {
             className="btn primary sm"
             onClick={() => baixarImagens(items.filter((v) => selected.has(v.id)))}
           >
-            ⬇️ Baixar selecionadas ({selected.size})
+            Baixar selecionadas ({selected.size})
           </button>
           <button className="btn sm" onClick={() => downloadUpscaleZip([...selected])}>
-            🗜️ ZIP ({selected.size})
+            ZIP ({selected.size})
           </button>
           <button className="btn sm" onClick={() => setSelected(new Set())}>
             Limpar
@@ -207,11 +207,11 @@ function HistoryView({ refreshKey }: { refreshKey: number }) {
         <section key={g.dia} className="day-group">
           <div className="day-header">
             <span>
-              📅 {diaLabel(g.dia)} <span className="day-count">({g.total})</span>
+              {diaLabel(g.dia)} <span className="day-count">({g.total})</span>
             </span>
             <div className="day-actions">
               <button className="btn primary sm" onClick={() => baixarImagens(g.lotes.flatMap((l) => l.imagens))}>
-                ⬇️ Baixar todas ({g.total})
+                Baixar todas ({g.total})
               </button>
               <button
                 className="btn sm"
@@ -222,13 +222,13 @@ function HistoryView({ refreshKey }: { refreshKey: number }) {
                   )
                 }
               >
-                🗜️ ZIP ({g.total})
+                ZIP ({g.total})
               </button>
               <button
                 className="btn danger sm"
                 onClick={() => apagarGrupo(`dia ${g.dia}`, g.lotes.flatMap((l) => l.imagens))}
               >
-                🗑️ Apagar tudo
+                Apagar tudo
               </button>
             </div>
           </div>
@@ -237,12 +237,12 @@ function HistoryView({ refreshKey }: { refreshKey: number }) {
             <div key={String(lote.lote)} className="lote-group">
               <div className="lote-header">
                 <span>
-                  {lote.lote != null ? `📦 Lote #${lote.lote}` : "📦 Sem lote"}{" "}
+                  {lote.lote != null ? `Lote #${lote.lote}` : "Sem lote"}{" "}
                   <span className="day-count">({lote.imagens.length})</span>
                 </span>
                 <div className="day-actions">
                   <button className="btn sm" onClick={() => baixarImagens(lote.imagens)}>
-                    ⬇️ Baixar lote ({lote.imagens.length})
+                    Baixar lote ({lote.imagens.length})
                   </button>
                   <button
                     className="btn sm"
@@ -253,7 +253,7 @@ function HistoryView({ refreshKey }: { refreshKey: number }) {
                       )
                     }
                   >
-                    🗜️ ZIP ({lote.imagens.length})
+                    ZIP ({lote.imagens.length})
                   </button>
                   <button
                     className="btn danger sm"
@@ -261,7 +261,7 @@ function HistoryView({ refreshKey }: { refreshKey: number }) {
                       apagarGrupo(lote.lote != null ? `lote #${lote.lote}` : "imagens sem lote", lote.imagens)
                     }
                   >
-                    🗑️ Apagar lote
+                    Apagar lote
                   </button>
                 </div>
               </div>
@@ -350,7 +350,7 @@ function AmpliarView({ onConcluido }: { onConcluido: () => void }) {
       setProgresso(`Ampliando… ${job.concluidos}/${total}`);
       if (job.status === "concluido" || job.status === "erro") {
         if (job.status === "erro" && job.erro) setError(job.erro);
-        setProgresso(job.status === "concluido" ? `Concluído: ${job.concluidos}/${total} ✅` : null);
+        setProgresso(job.status === "concluido" ? `Concluído: ${job.concluidos}/${total} ` : null);
         onConcluido();
         return;
       }
@@ -413,10 +413,10 @@ function AmpliarView({ onConcluido }: { onConcluido: () => void }) {
       {/* origem */}
       <nav className="tabs">
         <button className={fonte === "upload" ? "tab active" : "tab"} onClick={() => setFonte("upload")}>
-          📤 Enviar imagens
+          Enviar imagens
         </button>
         <button className={fonte === "pasta" ? "tab active" : "tab"} onClick={() => setFonte("pasta")}>
-          📁 Escolher pasta
+          Escolher pasta
         </button>
       </nav>
 
@@ -424,7 +424,7 @@ function AmpliarView({ onConcluido }: { onConcluido: () => void }) {
 
       {fonte === "upload" && (
         <div className="uploader">
-          <div className="uploader-label">📤 Jogue as imagens aqui (.jpg, .png, .webp) — ampliadas em {escala}×</div>
+          <div className="uploader-label">Jogue as imagens aqui (.jpg, .png, .webp) — ampliadas em {escala}×</div>
           <input
             ref={fileRef}
             type="file"
@@ -459,7 +459,7 @@ function AmpliarView({ onConcluido }: { onConcluido: () => void }) {
                   Desmarcar
                 </button>
                 <button className="btn primary sm" disabled={ocupado || selFotos.size === 0} onClick={iniciarPasta}>
-                  🔍 Ampliar {selFotos.size} em {escala}×
+                  Ampliar {selFotos.size} em {escala}×
                 </button>
               </>
             )}
@@ -498,10 +498,10 @@ export default function Upscale() {
     <>
       <nav className="tabs">
         <button className={tab === "ampliar" ? "tab active" : "tab"} onClick={() => setTab("ampliar")}>
-          🔍 Ampliar
+          Ampliar
         </button>
         <button className={tab === "historico" ? "tab active" : "tab"} onClick={() => setTab("historico")}>
-          🕘 Histórico
+          Histórico
         </button>
       </nav>
 

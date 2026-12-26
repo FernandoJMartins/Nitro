@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
-import { ConfirmDialog, Modal, NameDialog, ErrorBanner } from "./Dialog";
+import { ArrowLeft, ChevronRight, ClipboardPaste, Copy, Download, Ellipsis, MessageSquareText, Plus, Share2, Sparkles, Trash2 } from "lucide-react";
+import { ConfirmDialog, DropdownMenu, ErrorBanner, MenuItem, Modal, NameDialog } from "./Dialog";
 import {
   bulkSavePhrases,
   createPhrase,
-  importPhrases,
   createPhraseType,
   deletePhrase,
   deletePhraseType,
   generateAI,
   importPhraseType,
+  importPhrases,
   listPhraseTypes,
   listPhrases,
   sharePhraseType,
@@ -16,461 +17,409 @@ import {
   type PhraseType,
 } from "./api";
 
-/* Modal que mostra o código de compartilhamento com botão de copiar. */
-function ShareDialog({
-  nome,
-  slug,
-  total,
-  onClose,
-}: {
-  nome: string;
-  slug: string;
-  total: number;
-  onClose: () => void;
-}) {
-  const [copied, setCopied] = useState(false);
+const nFrases = (n: number) => (n === 1 ? "1 frase" : `${n} frases`);
+// no computador os tipos e as frases ficam lado a lado: já abre o primeiro
+const telaLarga = () => window.matchMedia("(min-width: 900px)").matches;
+
+function ShareDialog({ nome, slug, total, onClose }: { nome: string; slug: string; total: number; onClose: () => void }) {
+  const [copiado, setCopiado] = useState(false);
   async function copiar() {
     try {
-      await navigator.clipboard?.writeText(slug);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      await navigator.clipboard.writeText(slug);
+      setCopiado(true);
     } catch {
-      /* ignore */
+      /* sem permissão: dá para copiar à mão */
     }
   }
   return (
-    <Modal title={`Compartilhar “${nome}”`} onClose={onClose}>
-      <p className="modal-text">
-        Envie este código para outra pessoa importar as {total} frase(s) deste tipo:
-      </p>
+    <Modal title={`Compartilhar ${nome}`} onClose={onClose}>
+      <p className="modal-text">Quem importar este código recebe uma cópia: {nFrases(total)}.</p>
       <div className="share-code">
         <code>{slug}</code>
-        <button className="btn sm primary" onClick={copiar}>
-          {copied ? "✓ Copiado" : "Copiar"}
-        </button>
-      </div>
-      <div className="modal-actions">
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Fechar
+        <button type="button" className="btn primary" onClick={copiar}>
+          <Copy size={16} aria-hidden="true" /> {copiado ? "Copiado" : "Copiar"}
         </button>
       </div>
     </Modal>
   );
 }
 
-type Dialog =
-  | { kind: "novo" }
-  | { kind: "importar" }
+function ColarDialog({ tipo, onClose, onSalvo }: { tipo: PhraseType; onClose: () => void; onSalvo: () => void }) {
+  const [texto, setTexto] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [feito, setFeito] = useState<string | null>(null);
+  const qtd = texto
+    .split(/[;\n]/)
+    .map((t) => t.trim().replace(/^"|"$/g, "").trim())
+    .filter(Boolean).length;
+
+  async function salvar() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await importPhrases(tipo.id, texto);
+      onSalvo();
+      if (!r.repetidas) return onClose();
+      setTexto("");
+      setFeito(`${nFrases(r.criadas)} adicionadas. ${r.repetidas} já existiam.`);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title="Colar várias frases" onClose={onClose}>
+      <ErrorBanner error={error} onClose={() => setError(null)} />
+      {feito && <p className="notice-ok">{feito}</p>}
+      <label className="field">
+        Uma por linha, ou separadas por ;
+        <textarea
+          rows={8}
+          autoFocus
+          value={texto}
+          onChange={(e) => {
+            setTexto(e.target.value);
+            setFeito(null);
+          }}
+        />
+      </label>
+      <div className="modal-actions">
+        <button type="button" className="btn primary" disabled={!qtd || busy} onClick={salvar}>
+          {busy ? "Adicionando…" : qtd ? `Adicionar ${nFrases(qtd)}` : "Adicionar"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function IADialog({ tipo, onClose, onSalvo }: { tipo: PhraseType; onClose: () => void; onSalvo: () => void }) {
+  const [qtd, setQtd] = useState(5);
+  const [extra, setExtra] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [frases, setFrases] = useState<string[]>([]);
+  const [sel, setSel] = useState<Set<number>>(new Set());
+
+  async function executar(acao: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await acao();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const gerar = () =>
+    executar(async () => {
+      const r = await generateAI(tipo.id, qtd, extra || undefined);
+      setFrases(r.frases);
+      setSel(new Set(r.frases.map((_, i) => i)));
+    });
+  const salvar = () =>
+    executar(async () => {
+      await bulkSavePhrases(tipo.id, frases.filter((_, i) => sel.has(i)));
+      onSalvo();
+      onClose();
+    });
+
+  return (
+    <Modal
+      title="Gerar com IA"
+      onClose={onClose}
+      scroll
+      footer={
+        frases.length > 0 ? (
+          <>
+            <button type="button" className="btn" disabled={busy} onClick={gerar}>
+              {busy ? "Gerando…" : "Gerar outras"}
+            </button>
+            <button type="button" className="btn primary" disabled={busy || !sel.size} onClick={salvar}>
+              Salvar {sel.size > 0 && nFrases(sel.size)}
+            </button>
+          </>
+        ) : (
+          <button type="button" className="btn primary" disabled={busy} onClick={gerar}>
+            <Sparkles size={16} aria-hidden="true" /> {busy ? "Gerando…" : "Gerar"}
+          </button>
+        )
+      }
+    >
+      <ErrorBanner error={error} onClose={() => setError(null)} />
+      {frases.length === 0 ? (
+        <div className="form">
+          <p className="modal-text">A IA escreve no estilo das frases que você já tem em {tipo.nome}.</p>
+          <label className="field">
+            Quantas
+            <input type="number" min={1} max={20} value={qtd} onChange={(e) => setQtd(Number(e.target.value))} />
+          </label>
+          <label className="field">
+            Instrução (opcional)
+            <input value={extra} placeholder="Ex.: mais curtas" onChange={(e) => setExtra(e.target.value)} />
+          </label>
+        </div>
+      ) : (
+        <div className="suggestions">
+          {frases.map((f, i) => (
+            <label key={i} className={sel.has(i) ? "sugg picked" : "sugg"}>
+              <input
+                type="checkbox"
+                checked={sel.has(i)}
+                onChange={() =>
+                  setSel((s) => {
+                    const n = new Set(s);
+                    n.has(i) ? n.delete(i) : n.add(i);
+                    return n;
+                  })
+                }
+              />
+              {f}
+            </label>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+type Dialogo =
+  | { kind: "novo" | "importar" | "colar" | "ia" }
   | { kind: "apagar"; tipo: PhraseType }
   | { kind: "share"; nome: string; slug: string; total: number }
   | null;
 
 export default function Phrases() {
-  const [types, setTypes] = useState<PhraseType[]>([]);
-  const [selected, setSelected] = useState<number | null>(null);
-  const [phrases, setPhrases] = useState<Phrase[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<Dialog>(null);
+  const [types, setTypes] = useState<PhraseType[] | null>(null);
+  const [selId, setSelId] = useState<number | null>(null);
+  const [phrases, setPhrases] = useState<Phrase[] | null>(null);
+  const [nova, setNova] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [dialogo, setDialogo] = useState<Dialogo>(null);
+  const atual = types?.find((t) => t.id === selId) ?? null;
 
-  const [newPhrase, setNewPhrase] = useState("");
-  // colar várias de uma vez (separadas por ";" ou uma por linha)
-  const [colarAberto, setColarAberto] = useState(false);
-  const [colarTexto, setColarTexto] = useState("");
-  const [colarInfo, setColarInfo] = useState<string | null>(null);
-  const [colando, setColando] = useState(false);
-
-  // IA
-  const [aiOpen, setAiOpen] = useState(false);
-  const [aiQty, setAiQty] = useState(5);
-  const [aiExtra, setAiExtra] = useState("");
-  const [aiLoading, setAiLoading] = useState(false);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [picked, setPicked] = useState<Set<number>>(new Set());
-  const [aiInfo, setAiInfo] = useState<string | null>(null);
-
-  async function loadTypes(selectId?: number) {
+  async function loadTypes(abrir?: number) {
     try {
       const t = await listPhraseTypes();
       setTypes(t);
-      if (selectId != null) setSelected(selectId);
-      else if (selected == null && t.length > 0) setSelected(t[0].id);
+      setSelId((s) => abrir ?? (t.some((x) => x.id === s) ? s : telaLarga() ? (t[0]?.id ?? null) : null));
     } catch (e) {
-      setError(String(e));
+      setError(e);
     }
   }
-
-  async function loadPhrases(id: number) {
-    try {
-      setPhrases(await listPhrases(id));
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
   useEffect(() => {
     loadTypes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    if (selected != null) loadPhrases(selected);
-    setSuggestions([]);
-    setPicked(new Set());
-    setAiInfo(null);
-    setAiOpen(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected]);
+    setPhrases(null);
+    if (selId === null) return;
+    let vivo = true;
+    listPhrases(selId).then((p) => vivo && setPhrases(p)).catch((e) => vivo && setError(e));
+    return () => {
+      vivo = false;
+    };
+  }, [selId]);
 
-  async function novoTipo(nome: string) {
+  async function recarregar() {
+    if (selId === null) return;
+    await Promise.all([listPhrases(selId).then(setPhrases), loadTypes()]).catch(setError);
+  }
+  async function executar(acao: () => Promise<unknown>) {
     setError(null);
     try {
-      const t = await createPhraseType(nome.toUpperCase());
-      setDialog(null);
-      await loadTypes(t.id);
+      await acao();
     } catch (e) {
-      setError(String(e));
+      setError(e);
     }
   }
 
-  async function removerTipo(t: PhraseType) {
-    try {
-      await deletePhraseType(t.id);
-      setDialog(null);
-      setSelected(null);
-      setTypes([]);
-      await loadTypes();
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  async function compartilhar(t: PhraseType) {
-    setError(null);
-    try {
-      const res = await sharePhraseType(t.id);
-      setDialog({ kind: "share", nome: t.nome, slug: res.slug, total: res.total_frases });
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  async function importar(slug: string) {
-    setError(null);
-    try {
-      const t = await importPhraseType(slug);
-      setDialog(null);
-      await loadTypes(t.id);
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  async function onAddPhrase() {
-    if (!newPhrase.trim() || selected == null) return;
-    setError(null);
-    try {
-      await createPhrase(selected, newPhrase.trim());
-      setNewPhrase("");
-      await loadPhrases(selected);
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  const colarQtd = colarTexto
-    .split(/[;\n]/)
-    .map((t) => t.trim().replace(/^"|"$/g, "").trim())
-    .filter(Boolean).length;
-
-  async function onImportar() {
-    if (selected == null || !colarTexto.trim() || colando) return;
-    setColando(true);
-    setError(null);
-    try {
-      const r = await importPhrases(selected, colarTexto);
-      setColarInfo(
-        `✅ ${r.criadas} frase(s) adicionada(s)` + (r.repetidas ? ` · ${r.repetidas} já existia(m) na pasta` : ""),
-      );
-      setColarTexto("");
-      await loadPhrases(selected);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setColando(false);
-    }
-  }
-
-  async function onGenerate() {
-    if (selected == null) return;
-    setAiLoading(true);
-    setError(null);
-    setAiInfo(null);
-    try {
-      const res = await generateAI(selected, aiQty, aiExtra || undefined);
-      setSuggestions(res.frases);
-      setPicked(new Set(res.frases.map((_, i) => i)));
-      setAiInfo(`Modelo ${res.modelo} · baseado em ${res.baseado_em} frase(s) suas`);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setAiLoading(false);
-    }
-  }
-
-  async function onSavePicked() {
-    if (selected == null) return;
-    const textos = suggestions.filter((_, i) => picked.has(i));
-    if (textos.length === 0) return;
-    try {
-      await bulkSavePhrases(selected, textos);
-      setSuggestions([]);
-      setPicked(new Set());
-      setAiInfo(null);
-      await loadPhrases(selected);
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  function togglePick(i: number) {
-    const next = new Set(picked);
-    next.has(i) ? next.delete(i) : next.add(i);
-    setPicked(next);
-  }
-
-  const tipoAtual = types.find((t) => t.id === selected);
+  const adicionar = () =>
+    nova.trim() &&
+    selId !== null &&
+    executar(async () => {
+      await createPhrase(selId, nova.trim());
+      setNova("");
+      await recarregar();
+    });
 
   return (
     <>
-
-      {/* tipos como chips + ações no hover */}
-      <div className="typebar">
-        {types.map((t) => (
-          <span key={t.id} className={t.id === selected ? "tchip active" : "tchip"}>
-            <button className="tchip-name" onClick={() => setSelected(t.id)}>
-              {t.nome}
-            </button>
-            <span className="tchip-acts">
-              <button
-                className="tchip-act"
-                title="Compartilhar / exportar este tipo"
-                aria-label={`Compartilhar ${t.nome}`}
-                onClick={() => compartilhar(t)}
-              >
-                🔗
-              </button>
-              <button
-                className="tchip-act danger"
-                title="Excluir tipo"
-                aria-label={`Excluir ${t.nome}`}
-                onClick={() => setDialog({ kind: "apagar", tipo: t })}
-              >
-                🗑️
-              </button>
-            </span>
-          </span>
-        ))}
-        <button className="tchip new" onClick={() => setDialog({ kind: "novo" })}>
-          ＋ Novo tipo
-        </button>
-        <button className="tchip new" onClick={() => setDialog({ kind: "importar" })}>
-          ⬇ Importar
-        </button>
-      </div>
-
       <ErrorBanner error={error} onClose={() => setError(null)} />
-
-      {types.length === 0 && (
-        <div className="empty-state">
-          <div className="empty-state-icon">💬</div>
-          <p>Nenhum tipo de frase ainda.</p>
-          <button className="btn primary" onClick={() => setDialog({ kind: "novo" })}>
-            ＋ Criar primeiro tipo
-          </button>
-        </div>
-      )}
-
-      {selected != null && tipoAtual && (
-        <>
-          {/* adicionar frase manual */}
-          <div className="addbar">
-            <input
-              className="addbar-input"
-              placeholder={`Escreva uma frase de ${tipoAtual.nome} e tecle Enter…`}
-              value={newPhrase}
-              onChange={(e) => setNewPhrase(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && onAddPhrase()}
-            />
-            <button className="btn primary" onClick={onAddPhrase} disabled={!newPhrase.trim()}>
-              ＋ Frase
+      {types === null && !error && <div className="loading">Carregando…</div>}
+      <div className={`frases${atual ? " aberto" : ""}`}>
+        <div className="frases-tipos">
+          <div className="barra">
+            <button type="button" className="btn" onClick={() => setDialogo({ kind: "importar" })}>
+              <Download size={16} aria-hidden="true" /> Importar
             </button>
-            <button
-              className="btn"
-              onClick={() => {
-                setColarAberto((v) => !v);
-                setColarInfo(null);
-              }}
-            >
-              📋 Colar várias
+            <button type="button" className="btn primary" onClick={() => setDialogo({ kind: "novo" })}>
+              <Plus size={16} aria-hidden="true" /> Tipo
             </button>
           </div>
-          {colarAberto && (
-            <div className="ai-box">
-              <div className="ai-head">
-                <span>📋 Colar várias frases em {tipoAtual.nome}</span>
-                <button className="modal-close" aria-label="Fechar" onClick={() => setColarAberto(false)}>
-                  ×
-                </button>
-              </div>
-              <p className="hint" style={{ marginTop: 0 }}>
-                Separe as frases com <strong>;</strong> ou coloque <strong>uma por linha</strong>. As que já estão na
-                pasta são ignoradas.
-              </p>
-              <textarea
-                rows={8}
-                style={{ width: "100%", boxSizing: "border-box" }}
-                placeholder={"Frase um; Frase dois; Frase três\nou uma por linha…"}
-                value={colarTexto}
-                onChange={(e) => {
-                  setColarTexto(e.target.value);
-                  setColarInfo(null);
-                }}
-              />
-              <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
-                <button className="btn primary" onClick={onImportar} disabled={!colarQtd || colando}>
-                  {colando ? "Importando…" : `Importar ${colarQtd || ""} frase(s)`}
-                </button>
-                {colarInfo && <span className="hint">{colarInfo}</span>}
-              </div>
+          {types?.length === 0 && (
+            <div className="vazio">
+              <MessageSquareText size={36} strokeWidth={1.25} aria-hidden="true" />
+              <p>Frases são os textos que aparecem dentro dos vídeos. Crie um tipo para começar, como FLIRT.</p>
             </div>
           )}
-
-          {/* IA recolhida por padrão */}
-          {!aiOpen ? (
-            <button className="btn ai-toggle" onClick={() => setAiOpen(true)}>
-              🤖 Gerar frases com IA (opcional)
-            </button>
-          ) : (
-            <div className="ai-box">
-              <div className="ai-head">
-                <span>🤖 Gerar com IA</span>
-                <button className="modal-close" aria-label="Fechar" onClick={() => setAiOpen(false)}>
-                  ×
+          <ul className="linhas">
+            {types?.map((t) => (
+              <li key={t.id} className={t.id === selId ? "on" : ""}>
+                <button type="button" onClick={() => setSelId(t.id)} aria-current={t.id === selId || undefined}>
+                  <span className="corta">{t.nome}</span>
+                  <small>{t.total}</small>
+                  <ChevronRight size={18} aria-hidden="true" />
                 </button>
-              </div>
-              <div className="ai-controls">
-                <label>
-                  Qtd:
-                  <input
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={aiQty}
-                    onChange={(e) => setAiQty(Number(e.target.value))}
-                    style={{ width: 60, marginLeft: 6 }}
-                  />
-                </label>
-                <input
-                  placeholder="Instrução extra (opcional)"
-                  value={aiExtra}
-                  onChange={(e) => setAiExtra(e.target.value)}
-                  style={{ flex: 1 }}
-                />
-                <button className="btn primary" onClick={onGenerate} disabled={aiLoading}>
-                  {aiLoading ? "Gerando…" : "Gerar"}
-                </button>
-              </div>
-              {aiInfo && <div className="hint">{aiInfo}</div>}
-
-              {suggestions.length > 0 && (
-                <div className="suggestions">
-                  {suggestions.map((s, i) => (
-                    <label key={i} className={picked.has(i) ? "sugg picked" : "sugg"}>
-                      <input type="checkbox" checked={picked.has(i)} onChange={() => togglePick(i)} />
-                      {s}
-                    </label>
-                  ))}
-                  <button className="btn primary" onClick={onSavePicked}>
-                    Salvar selecionadas ({picked.size})
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* lista de frases */}
-          <ul className="list">
-            {phrases.map((p) => (
-              <li key={p.id} className="card">
-                <div className="card-main">
-                  <strong>{p.texto}</strong>
-                  <div className="meta">
-                    <span className={p.origem === "ia" ? "badge ia" : "badge"}>{p.origem}</span>
-                  </div>
-                </div>
-                <div className="card-actions">
-                  <button
-                    className="btn danger sm"
-                    onClick={async () => {
-                      await deletePhrase(p.id);
-                      if (selected != null) await loadPhrases(selected);
-                    }}
-                  >
-                    Excluir
-                  </button>
-                </div>
               </li>
             ))}
-            {phrases.length === 0 && <li className="empty">Nenhuma frase neste tipo ainda.</li>}
           </ul>
-        </>
-      )}
+        </div>
 
-      {/* ---------- Modais ---------- */}
-      {dialog?.kind === "novo" && (
+        {atual && (
+          <div className="frases-lista">
+            <div className="topo">
+              <button type="button" className="iconbtn so-celular" aria-label="Voltar para os tipos" onClick={() => setSelId(null)}>
+                <ArrowLeft size={22} />
+              </button>
+              <h2>{atual.nome}</h2>
+              <DropdownMenu
+                trigger={({ toggle }) => (
+                  <button type="button" className="iconbtn" aria-label="Opções do tipo" onClick={toggle}>
+                    <Ellipsis size={22} />
+                  </button>
+                )}
+              >
+                {(close) => (
+                  <>
+                    <MenuItem
+                      onClick={() => {
+                        close();
+                        executar(async () => {
+                          const r = await sharePhraseType(atual.id);
+                          setDialogo({ kind: "share", nome: atual.nome, slug: r.slug, total: r.total_frases });
+                        });
+                      }}
+                    >
+                      <Share2 size={16} /> Compartilhar
+                    </MenuItem>
+                    <MenuItem
+                      danger
+                      onClick={() => {
+                        close();
+                        setDialogo({ kind: "apagar", tipo: atual });
+                      }}
+                    >
+                      <Trash2 size={16} /> Excluir tipo
+                    </MenuItem>
+                  </>
+                )}
+              </DropdownMenu>
+            </div>
+            <form
+              className="nova-frase"
+              onSubmit={(e) => {
+                e.preventDefault();
+                adicionar();
+              }}
+            >
+              <input placeholder="Nova frase" aria-label="Nova frase" value={nova} onChange={(e) => setNova(e.target.value)} />
+              <button type="submit" className="btn primary" aria-label="Adicionar frase" disabled={!nova.trim()}>
+                <Plus size={20} aria-hidden="true" />
+              </button>
+            </form>
+            <div className="duas">
+              <button type="button" className="btn" onClick={() => setDialogo({ kind: "colar" })}>
+                <ClipboardPaste size={16} aria-hidden="true" /> Colar várias
+              </button>
+              <button type="button" className="btn" onClick={() => setDialogo({ kind: "ia" })}>
+                <Sparkles size={16} aria-hidden="true" /> Gerar com IA
+              </button>
+            </div>
+            {phrases === null && <div className="loading">Carregando…</div>}
+            {phrases?.length === 0 && <div className="vazio">Nenhuma frase ainda.</div>}
+            <ul className="linhas">
+              {phrases?.map((p) => (
+                <li key={p.id}>
+                  <div>
+                    <span>{p.texto}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="iconbtn perigo"
+                    aria-label={`Excluir a frase: ${p.texto}`}
+                    onClick={() =>
+                      executar(async () => {
+                        await deletePhrase(p.id);
+                        await recarregar();
+                      })
+                    }
+                  >
+                    <Trash2 size={18} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+
+      {dialogo?.kind === "novo" && (
         <NameDialog
           title="Novo tipo de frase"
           initial=""
-          confirmLabel="Criar tipo"
-          placeholder="Ex.: FLIRT, SARCASMIC…"
-          taken={types.map((t) => t.nome)}
+          confirmLabel="Criar"
+          placeholder="Ex.: FLIRT"
+          taken={(types ?? []).map((t) => t.nome)}
           transform={(s) => s.toUpperCase()}
-          onConfirm={novoTipo}
-          onClose={() => setDialog(null)}
+          onConfirm={(nome) =>
+            executar(async () => {
+              const t = await createPhraseType(nome.toUpperCase());
+              setDialogo(null);
+              await loadTypes(t.id);
+            })
+          }
+          onClose={() => setDialogo(null)}
         />
       )}
-      {dialog?.kind === "importar" && (
+      {dialogo?.kind === "importar" && (
         <NameDialog
-          title="Importar tipo de frase"
+          title="Importar frases"
           initial=""
           confirmLabel="Importar"
-          placeholder="Cole o código compartilhado…"
-          onConfirm={importar}
-          onClose={() => setDialog(null)}
-        />
-      )}
-      {dialog?.kind === "apagar" && (
-        <ConfirmDialog
-          title="Excluir tipo"
-          confirmLabel="Excluir tipo"
-          message={
-            <>
-              Excluir o tipo <strong>{dialog.tipo.nome}</strong> e <strong>todas</strong> as suas
-              frases? Esta ação não pode ser desfeita.
-            </>
+          placeholder="Código que você recebeu"
+          onConfirm={(slug) =>
+            executar(async () => {
+              const t = await importPhraseType(slug);
+              setDialogo(null);
+              await loadTypes(t.id);
+            })
           }
-          onConfirm={() => removerTipo(dialog.tipo)}
-          onClose={() => setDialog(null)}
+          onClose={() => setDialogo(null)}
         />
       )}
-      {dialog?.kind === "share" && (
-        <ShareDialog
-          nome={dialog.nome}
-          slug={dialog.slug}
-          total={dialog.total}
-          onClose={() => setDialog(null)}
+      {dialogo?.kind === "apagar" && (
+        <ConfirmDialog
+          title={`Excluir ${dialogo.tipo.nome}?`}
+          confirmLabel="Excluir"
+          message={`${nFrases(dialogo.tipo.total)} deste tipo também serão excluídas. Isso não pode ser desfeito.`}
+          onConfirm={() =>
+            executar(async () => {
+              await deletePhraseType(dialogo.tipo.id);
+              setDialogo(null);
+              setSelId(null);
+              await loadTypes();
+            })
+          }
+          onClose={() => setDialogo(null)}
         />
       )}
+      {dialogo?.kind === "share" && <ShareDialog {...dialogo} onClose={() => setDialogo(null)} />}
+      {dialogo?.kind === "colar" && atual && <ColarDialog tipo={atual} onClose={() => setDialogo(null)} onSalvo={recarregar} />}
+      {dialogo?.kind === "ia" && atual && <IADialog tipo={atual} onClose={() => setDialogo(null)} onSalvo={recarregar} />}
     </>
   );
 }

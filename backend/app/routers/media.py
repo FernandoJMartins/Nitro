@@ -19,7 +19,7 @@ from ..database import get_db
 from ..deps import get_current_user, get_user_for_file
 from ..models import Folder, Media, User
 from ..schemas import MediaOut
-from ..services import metadata
+from ..services import metadata, thumbs
 
 router = APIRouter(prefix="/api/v1/media", tags=["media"])
 
@@ -357,6 +357,11 @@ def download_media(media_id: int, db: Session = Depends(get_db), user: User = De
     if not path.exists():
         raise HTTPException(status_code=404, detail="Arquivo não existe no disco")
     return FileResponse(path, filename=media.nome_original)
+
+
+@router.get("/{media_id}/thumb")
+def media_thumb(media_id: int, db: Session = Depends(get_db), user: User = Depends(get_user_for_file)):
+    return thumbs.resposta(_owned_media(db, media_id, user.id).caminho)
 
 
 @router.delete("/{media_id}", status_code=204)

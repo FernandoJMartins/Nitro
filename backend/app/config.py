@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     # sempre serializada dentro de si mesma — fila própria por conta)
     publishing_concurrency: int = 4
 
+    # 1 consulta por dia, por perfil, para ler as views dos reels postados
+    views_diarias: bool = True
+
     # timeout (segundos) de cada tentativa da checagem de proxy
     proxy_check_timeout_seconds: int = 8
 

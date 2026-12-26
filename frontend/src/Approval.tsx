@@ -1,24 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  BookImage,
-  CalendarClock,
-  CalendarDays,
-  Check,
-  CheckCircle2,
-  Clapperboard,
-  Clock,
-  FileDown,
-  FileText,
-  History,
-  Package,
-  RefreshCw,
-  X,
-  XCircle,
-} from "lucide-react";
-import { Modal, ErrorBanner } from "./Dialog";
+import { CalendarClock, CalendarDays, Check, Ellipsis, FileDown, FileText, Package, Play, Plus, RefreshCw, X } from "lucide-react";
+import { DropdownMenu, ErrorBanner, MenuItem, Modal, confirmar as confirmarDialogo } from "./Dialog";
+import { Thumb, hora, nomeDia } from "./posts";
 import {
   approveAllContent,
   approveContent,
+  contentFileUrl,
+  contentThumbUrl,
   editContent,
   importFromGenerator,
   isEligibleAccount,
@@ -30,6 +18,7 @@ import {
   rejectContent,
   scheduleContent,
   videoDownloadUrl,
+  videoThumbUrl,
   type ApprovalStatus,
   type ImportableVideo,
   type PubAccount,
@@ -120,7 +109,7 @@ function LoteImportModal({
   }
 
   return (
-    <Modal title={lote.job_id != null ? `Lote #${lote.job_id}` : "Vídeos sem lote"} onClose={onClose} wide>
+    <Modal title={lote.job_id != null ? `Lote ${lote.job_id}` : "Vídeos sem lote"} onClose={onClose} wide>
       <ErrorBanner error={error} onClose={() => setError(null)} />
       <div className="modal-actions" style={{ justifyContent: "space-between", marginTop: 0 }}>
         <span className="hint">
@@ -141,7 +130,7 @@ function LoteImportModal({
             <label className="vsel">
               <input type="checkbox" checked={selected.has(v.id)} onChange={() => toggle(v.id)} />
             </label>
-            <video src={videoDownloadUrl(v.id)} controls preload="metadata" />
+            <video src={videoDownloadUrl(v.id)} poster={videoThumbUrl(v.id)} controls playsInline preload="none" />
             <div className="vmeta">
               <div className="meta">{v.duracao ?? "?"}s</div>
               {v.legenda && (
@@ -206,7 +195,7 @@ function LoteImportModal({
           Cancelar
         </button>
         <button className="btn primary" onClick={confirmar} disabled={selected.size === 0 || importing}>
-          <FileDown size={14} /> {importing ? "Importando…" : `Importar e distribuir (${selected.size})`}
+          <FileDown size={14} /> {importing ? "Importando…" : `Importar ${selected.size}`}
         </button>
       </div>
     </Modal>
@@ -238,21 +227,15 @@ function ImportPanel({ onImported, accounts }: { onImported: () => void; account
 
   return (
     <>
-      <div className="selbar" style={{ marginBottom: 12 }}>
-        <button className="btn sm" onClick={() => setOpen(true)}>
-          <History size={14} /> Importar do histórico
-        </button>
-        <span className="hint">
-          Importa vídeos da geração em massa e distribui entre os perfis escolhidos (padrão: todos os aptos) — o
-          modal fecha sozinho ao importar.
-        </span>
-      </div>
+      <button type="button" className="btn primary enxuto" aria-label="Adicionar vídeos" onClick={() => setOpen(true)}>
+        <Plus size={16} aria-hidden="true" /> Vídeos
+      </button>
 
       {open && (
-        <Modal title="Importar do histórico — por lote" onClose={() => setOpen(false)} wide scroll>
+        <Modal title="Escolha um lote de vídeos" onClose={() => setOpen(false)} wide scroll>
           <ErrorBanner error={error} onClose={() => setError(null)} />
           {days.length === 0 ? (
-            <div className="empty">Nenhum vídeo novo no histórico para importar.</div>
+            <div className="empty">Nenhum vídeo novo. Gere vídeos em Criar.</div>
           ) : (
             days.map((day) => (
               <div key={day.dia} className="day-group">
@@ -264,13 +247,13 @@ function ImportPanel({ onImported, accounts }: { onImported: () => void; account
                     <li key={l.key} className="card">
                       <div className="card-main">
                         <strong>
-                          <Package size={14} /> {l.job_id != null ? `Lote #${l.job_id}` : "Sem lote"}
+                          <Package size={14} /> {l.job_id != null ? `Lote ${l.job_id}` : "Sem lote"}
                         </strong>
                         <div className="meta">{l.videos.length} vídeo(s)</div>
                       </div>
                       <div className="card-actions">
                         <button className="btn primary sm" onClick={() => setOpenLote(l)}>
-                          Selecionar vídeos
+                          Escolher
                         </button>
                       </div>
                     </li>
@@ -315,6 +298,7 @@ function ContentCard({
 }) {
   const [legenda, setLegenda] = useState(content.legenda ?? "");
   const [agendando, setAgendando] = useState(false);
+  const [vendo, setVendo] = useState(false);
   const [quando, setQuando] = useState(toLocalInput(content.scheduled_at));
   const [salvandoAgendamento, setSalvandoAgendamento] = useState(false);
   const [erroAgendamento, setErroAgendamento] = useState<string | null>(null);
@@ -346,38 +330,21 @@ function ContentCard({
   }
 
   return (
-    <li className={selected ? "vcard selected" : "vcard"}>
+    <li className={selected ? "aprovar sel" : "aprovar"}>
+      <button type="button" className="aprovar-capa" onClick={() => setVendo(true)} aria-label="Ver vídeo">
+        <Thumb src={contentThumbUrl(content.id)} />
+        <Play size={22} fill="currentColor" aria-hidden="true" />
+      </button>
       {selectable && (
-        <label className="vsel">
-          <input type="checkbox" checked={!!selected} onChange={onToggleSelect} />
+        <label className="aprovar-sel">
+          <input type="checkbox" checked={!!selected} onChange={onToggleSelect} aria-label="Selecionar" />
         </label>
       )}
-      {content.origem === "gerador" && content.generated_video_id != null ? (
-        <video src={videoDownloadUrl(content.generated_video_id)} controls preload="metadata" />
-      ) : (
-        <div className="mini-music" style={{ width: "100%", aspectRatio: "9/16", background: "#000" }}>
-          <Clapperboard size={28} color="#666" />
-        </div>
-      )}
-      <div className="vmeta">
-        <div className="meta">
-          {content.kind === "story" ? (
-            <>
-              <BookImage size={13} /> Story
-            </>
-          ) : (
-            <>
-              <Clapperboard size={13} /> Reel
-            </>
-          )}{" "}
-          · {content.duracao ?? "?"}s ·{" "}
-          {content.scheduled_at ? new Date(content.scheduled_at).toLocaleString("pt-BR") : "sem horário ainda"}
-        </div>
-
+      <div className="aprovar-corpo">
         {content.approval_status === "pendente" ? (
           <>
-            <select value={content.account_id ?? ""} onChange={(e) => e.target.value && mudarConta(Number(e.target.value))}>
-              <option value="">Sem conta atribuída</option>
+            <select aria-label="Perfil" value={content.account_id ?? ""} onChange={(e) => e.target.value && mudarConta(Number(e.target.value))}>
+              <option value="">Escolha o perfil</option>
               {accounts.map((a) => (
                 <option key={a.id} value={a.id}>
                   @{a.username}
@@ -385,74 +352,87 @@ function ContentCard({
               ))}
             </select>
             <textarea
-              className="vtext-edit"
               value={legenda}
               onChange={(e) => setLegenda(e.target.value)}
               onBlur={salvarLegenda}
-              placeholder="Legenda (opcional — vazio usa a legenda automática do perfil)"
-              rows={2}
-              style={{ width: "100%", marginTop: 6 }}
+              placeholder="Legenda (vazia usa a do perfil)"
+              aria-label="Legenda"
+              rows={3}
             />
-            <div className="card-actions" style={{ marginTop: 8 }}>
-              <button className="btn primary sm" onClick={() => approveContent([content.id]).then(onChange)}>
-                <Check size={14} /> Aprovar
+            <div className="aprovar-acoes">
+              <button type="button" className="btn primary" onClick={() => approveContent([content.id]).then(onChange)}>
+                <Check size={16} aria-hidden="true" /> Aprovar
               </button>
-              <button className="btn danger sm" onClick={() => rejectContent([content.id]).then(onChange)}>
-                <X size={14} /> Rejeitar
-              </button>
-              <button className="btn sm" onClick={() => redistributeContent(content.id).then(onChange)}>
-                <RefreshCw size={13} /> Redistribuir
-              </button>
+              <DropdownMenu
+                trigger={({ toggle }) => (
+                  <button type="button" className="iconbtn" aria-label="Mais opções" onClick={toggle}>
+                    <Ellipsis size={20} />
+                  </button>
+                )}
+              >
+                {(close) => (
+                  <>
+                    <MenuItem
+                      onClick={() => {
+                        close();
+                        redistributeContent(content.id).then(onChange);
+                      }}
+                    >
+                      <RefreshCw size={16} /> Sortear outro perfil
+                    </MenuItem>
+                    <MenuItem
+                      danger
+                      onClick={() => {
+                        close();
+                        rejectContent([content.id]).then(onChange);
+                      }}
+                    >
+                      <X size={16} /> Rejeitar
+                    </MenuItem>
+                  </>
+                )}
+              </DropdownMenu>
             </div>
           </>
         ) : (
           <>
-            {content.legenda && (
-              <div className="vlegenda">
-                <FileText size={12} /> {content.legenda}
-              </div>
+            <strong>{account ? `@${account.username}` : "Sem perfil"}</strong>
+            <small>
+              {content.scheduled_at
+                ? `${nomeDia(new Date(content.scheduled_at))}, ${hora(content.scheduled_at)}`
+                : content.approval_status === "aprovado"
+                  ? "Aguardando horário"
+                  : "Rejeitado"}
+            </small>
+            {content.legenda && <p>{content.legenda}</p>}
+            {content.approval_status === "aprovado" && !agendando && (
+              <button type="button" className="btn" onClick={() => setAgendando(true)}>
+                <CalendarClock size={16} aria-hidden="true" /> Escolher horário
+              </button>
             )}
-            <div className="meta">
-              {account ? `@${account.username}` : "sem conta"} ·{" "}
-              <span className={content.approval_status === "aprovado" ? "badge" : "badge ia"}>
-                {content.approval_status}
-              </span>
-              {content.schedule_mode === "especifico" && (
-                <>
-                  {" "}
-                  · <Clock size={12} /> horário manual
-                </>
-              )}
-            </div>
-            {content.approval_status === "aprovado" && (
+            {agendando && (
               <>
-                <div className="card-actions" style={{ marginTop: 8 }}>
-                  <button className="btn sm" onClick={() => setAgendando((v) => !v)}>
-                    <CalendarClock size={14} /> Programar manualmente
-                  </button>
-                </div>
-                {agendando && (
-                  <div className="checkrow" style={{ gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-                    <input type="datetime-local" value={quando} onChange={(e) => setQuando(e.target.value)} />
-                    <button
-                      className="btn primary sm"
-                      disabled={!quando || salvandoAgendamento}
-                      onClick={salvarAgendamento}
-                    >
-                      {salvandoAgendamento ? "Salvando…" : "Salvar horário"}
-                    </button>
-                    {erroAgendamento && (
-                      <span className="hint" style={{ color: "var(--danger)" }}>
-                        ⚠ {erroAgendamento}
-                      </span>
-                    )}
-                  </div>
-                )}
+                <input type="datetime-local" aria-label="Horário" value={quando} onChange={(e) => setQuando(e.target.value)} />
+                <button type="button" className="btn primary" disabled={!quando || salvandoAgendamento} onClick={salvarAgendamento}>
+                  {salvandoAgendamento ? "Salvando…" : "Salvar horário"}
+                </button>
+                <ErrorBanner error={erroAgendamento} onClose={() => setErroAgendamento(null)} />
               </>
             )}
           </>
         )}
       </div>
+      {vendo && (
+        <Modal title={account ? `@${account.username}` : "Vídeo"} onClose={() => setVendo(false)} scroll>
+          <div className="sheet-media">
+            {/\.(jpe?g|png|webp)$/i.test(content.caminho) ? (
+              <Thumb src={contentFileUrl(content.id)} />
+            ) : (
+              <video src={contentFileUrl(content.id)} poster={contentThumbUrl(content.id)} controls playsInline preload="none" />
+            )}
+          </div>
+        </Modal>
+      )}
     </li>
   );
 }
@@ -465,53 +445,66 @@ export default function Approval() {
   const [error, setError] = useState<string | null>(null);
 
   function refresh() {
+    window.dispatchEvent(new Event("nitro-pendentes")); // atualiza a bolinha da aba
     listContent(status).then(setItems).catch((e) => setError(String(e)));
     listAccounts().then(setAccounts).catch(() => {});
   }
 
   useEffect(refresh, [status]);
 
-  const pendentesIds = useMemo(() => items.filter((i) => i.approval_status === "pendente").map((i) => i.id), [items]);
+
+  const nada = { pendente: "Nenhum vídeo esperando aprovação.", aprovado: "Nenhum vídeo aprovado.", rejeitado: "Nenhum vídeo rejeitado." };
 
   return (
     <>
-      <p className="sub">Fila de aprovação: revise, distribua e aprove antes de agendar a publicação.</p>
       <ErrorBanner error={error} onClose={() => setError(null)} />
-
-      <ImportPanel onImported={refresh} accounts={accounts} />
-
-      <nav className="tabs">
-        <button className={status === "pendente" ? "tab active" : "tab"} onClick={() => setStatus("pendente")}>
-          <Clock size={14} /> Pendentes
-        </button>
-        <button className={status === "aprovado" ? "tab active" : "tab"} onClick={() => setStatus("aprovado")}>
-          <CheckCircle2 size={14} /> Aprovados
-        </button>
-        <button className={status === "rejeitado" ? "tab active" : "tab"} onClick={() => setStatus("rejeitado")}>
-          <XCircle size={14} /> Rejeitados
-        </button>
-      </nav>
-
-      {status === "pendente" && items.length > 0 && (
-        <div className="selbar">
-          <span>{items.length} pendente(s)</span>
-          <button className="btn primary sm" onClick={() => approveAllContent().then(refresh)}>
-            <Check size={14} /> Aprovar todos
-          </button>
-          <button className="btn danger sm" onClick={() => rejectAllContent().then(refresh)}>
-            <X size={14} /> Rejeitar todos
-          </button>
-          {selected.size > 0 && (
-            <button className="btn sm" onClick={() => approveContent([...selected]).then(() => { setSelected(new Set()); refresh(); })}>
-              <Check size={14} /> Aprovar selecionados ({selected.size})
+      <div className="barra">
+        <div className="seg" role="group" aria-label="Mostrar">
+          {(["pendente", "aprovado", "rejeitado"] as const).map((st) => (
+            <button
+              key={st}
+              type="button"
+              className={`seg-btn${status === st ? " active" : ""}`}
+              aria-pressed={status === st}
+              onClick={() => {
+                setStatus(st);
+                setSelected(new Set());
+              }}
+            >
+              {{ pendente: "Pendentes", aprovado: "Aprovados", rejeitado: "Rejeitados" }[st]}
             </button>
-          )}
+          ))}
+        </div>
+        <ImportPanel onImported={refresh} accounts={accounts} />
+      </div>
+
+      {items.length === 0 && <div className="vazio">{nada[status]}</div>}
+
+      {status === "pendente" && items.length > 1 && (
+        <div className="duas">
+          <button type="button" className="btn primary" onClick={() => approveAllContent().then(refresh)}>
+            <Check size={16} aria-hidden="true" /> Aprovar todos ({items.length})
+          </button>
+          <button
+            type="button"
+            className="btn danger"
+            onClick={async () => {
+              if (
+                await confirmarDialogo({
+                  title: `Rejeitar os ${items.length} vídeos?`,
+                  message: "Eles saem da lista e não serão postados.",
+                  confirmLabel: "Rejeitar todos",
+                })
+              )
+                rejectAllContent().then(refresh);
+            }}
+          >
+            <X size={16} aria-hidden="true" /> Rejeitar todos
+          </button>
         </div>
       )}
 
-      {items.length === 0 && <div className="empty">Nada por aqui.</div>}
-
-      <ul className="grid">
+      <ul className="aprovar-lista">
         {items.map((c) => (
           <ContentCard
             key={c.id}
@@ -530,8 +523,23 @@ export default function Approval() {
           />
         ))}
       </ul>
-      {pendentesIds.length === 0 && status === "pendente" && items.length > 0 && (
-        <div className="hint">Todos os itens visíveis já foram processados — atualize a lista.</div>
+
+      {selected.size > 0 && (
+        <div className="lote">
+          <span>{selected.size}</span>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() =>
+              approveContent([...selected]).then(() => {
+                setSelected(new Set());
+                refresh();
+              })
+            }
+          >
+            <Check size={16} aria-hidden="true" /> Aprovar
+          </button>
+        </div>
       )}
     </>
   );

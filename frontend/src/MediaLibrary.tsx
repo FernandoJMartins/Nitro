@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ConfirmDialog, NameDialog, confirmar } from "./Dialog";
+import { ArrowLeft, Download, Ellipsis, Folder as FolderIcon, FolderPlus, Link2, Music, Pencil, Play, Plus, Search, Trash2, Upload } from "lucide-react";
+import { ConfirmDialog, DropdownMenu, ErrorBanner, MenuItem, Modal, NameDialog, confirmar } from "./Dialog";
+import { Thumb } from "./posts";
 import {
   createFolder,
   deleteFolder,
@@ -8,6 +10,7 @@ import {
   importMusicLink,
   listFolders,
   listMedia,
+  mediaThumbUrl,
   renameFolder,
   uploadMedia,
   type Folder,
@@ -15,570 +18,412 @@ import {
   type MediaType,
 } from "./api";
 
-// tipos de mídia que vivem DENTRO de uma pasta
-const SUBTABS: { tipo: MediaType; label: string; accept: string }[] = [
-  { tipo: "video", label: "🎬 Vídeos", accept: "video/*" },
-  { tipo: "photo", label: "🖼️ Fotos", accept: "image/*" },
-  { tipo: "photo_hot", label: "🔥 Fotos hot", accept: "image/*" },
-  { tipo: "overlay", label: "🏷️ Imagens estáticas", accept: "image/*" },
-  { tipo: "final_clip", label: "🎞️ Clipes finais", accept: "image/*,video/*" },
+// o que vive DENTRO de uma pasta, e para que serve
+const TIPOS: { tipo: MediaType; label: string; accept: string; uso: string }[] = [
+  { tipo: "video", label: "Vídeos", accept: "video/*", uso: "Fundo dos vídeos gerados." },
+  { tipo: "photo", label: "Fotos", accept: "image/*", uso: "Fundo dos vídeos gerados e stories." },
+  { tipo: "photo_hot", label: "Fotos hot", accept: "image/*", uso: "Aparecem no flash do desafio do pause." },
+  { tipo: "overlay", label: "Sobreposição", accept: "image/*", uso: "Imagem fixa por cima do vídeo." },
+  { tipo: "final_clip", label: "Final", accept: "image/*,video/*", uso: "Foto ou vídeo que fecha o vídeo gerado." },
 ];
 
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
 const VIDEO_RE = /\.(mp4|mov|mkv|webm|avi)$/i;
+const ehVideo = (m: Media) => m.tipo === "video" || VIDEO_RE.test(m.caminho);
 
-function Thumb({ m }: { m: Media }) {
-  const src = downloadUrl(m.id);
-  // 'final_clip' pode ser foto OU vídeo — decide pela extensão do arquivo.
-  const isVideo = m.tipo === "video" || VIDEO_RE.test(m.caminho);
-  if (isVideo) return <video className="thumb" src={src} preload="metadata" muted />;
-  if (m.tipo === "music") return <div className="thumb thumb-music">🎵</div>;
-  return <img className="thumb" src={src} alt={m.nome_original} />;
+function tamanho(bytes: number): string {
+  const mb = bytes / 1024 / 1024;
+  return mb < 1 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${mb.toFixed(1).replace(".", ",")} MB`;
 }
+const tempo = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 
-/* Zona de arrastar-e-soltar (substitui o input de arquivo cru). */
-function Dropzone({
-  label,
-  accept,
-  disabled,
-  onFiles,
-}: {
-  label: string;
-  accept: string;
-  disabled?: boolean;
-  onFiles: (files: FileList | null) => void;
-}) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [over, setOver] = useState(false);
-
-  return (
-    <div
-      className={over ? "dropzone over" : "dropzone"}
-      role="button"
-      tabIndex={0}
-      onClick={() => inputRef.current?.click()}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          inputRef.current?.click();
-        }
-      }}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setOver(true);
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setOver(false);
-        if (!disabled) onFiles(e.dataTransfer.files);
-      }}
-    >
-      <div className="dropzone-icon">📤</div>
-      <div className="dropzone-label">{label}</div>
-      <div className="dropzone-hint">Arraste os arquivos aqui ou clique para escolher</div>
-      <input
-        ref={inputRef}
-        type="file"
-        accept={accept}
-        multiple
-        hidden
-        onChange={(e) => onFiles(e.target.files)}
-      />
-    </div>
-  );
-}
-
-function MediaCard({ m, onDelete }: { m: Media; onDelete: () => void }) {
-  return (
-    <li className="vcard">
-      <Thumb m={m} />
-      <div className="vmeta">
-        <strong className="vtext" title={m.nome_original}>
-          {m.nome_original}
-        </strong>
-        <div className="meta">
-          {formatSize(m.tamanho_bytes)}
-          {m.duracao != null && <> · {m.duracao}s</>}
-        </div>
-        <div className="card-actions">
-          <a href={downloadUrl(m.id)} className="btn sm" download>
-            Baixar
-          </a>
-          <button
-            className="btn danger sm"
-            onClick={async () => {
-              if (
-                await confirmar({
-                  title: "Excluir esta mídia?",
-                  message: `"${m.nome_original}" será apagada da biblioteca. Isso não pode ser desfeito.`,
-                  confirmLabel: "Excluir mídia",
-                })
-              )
-                onDelete();
-            }}
-          >
-            Excluir
-          </button>
-        </div>
-      </div>
-    </li>
-  );
-}
-
-function MusicRow({ m, onDelete }: { m: Media; onDelete: () => void }) {
-  return (
-    <li className="card music-row">
-      <div className="music-row-info">
-        <strong className="vtext" title={m.nome_original}>
-          {m.nome_original}
-        </strong>
-        <div className="meta">
-          {formatSize(m.tamanho_bytes)}
-          {m.duracao != null && <> · {m.duracao}s</>}
-        </div>
-      </div>
-      <audio controls preload="metadata" src={downloadUrl(m.id)} className="music-row-player" />
-      <div className="music-row-actions">
-        <a href={downloadUrl(m.id)} className="btn sm" download>
-          Baixar
-        </a>
-        <button
-          className="btn danger sm"
-          onClick={async () => {
-            if (
-              await confirmar({
-                title: "Excluir esta música?",
-                message: `"${m.nome_original}" será apagada e não poderá mais ser usada nos vídeos. Isso não pode ser desfeito.`,
-                confirmLabel: "Excluir música",
-              })
-            )
-              onDelete();
-          }}
-        >
-          Excluir
-        </button>
-      </div>
-    </li>
-  );
-}
-
-type Dialog =
-  | { kind: "criar" }
-  | { kind: "renomear"; folder: Folder }
-  | { kind: "apagar"; folder: Folder }
-  | null;
+type Dialogo = { kind: "criar" } | { kind: "renomear" | "apagar"; folder: Folder } | { kind: "link" } | null;
 
 export default function MediaLibrary() {
   const [view, setView] = useState<"pastas" | "musicas">("pastas");
-  const [folders, setFolders] = useState<Folder[]>([]);
-  const [openFolder, setOpenFolder] = useState<Folder | null>(null);
-  const [subtab, setSubtab] = useState<MediaType>("video");
-  const [items, setItems] = useState<Media[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [busca, setBusca] = useState("");
-  const [dialog, setDialog] = useState<Dialog>(null);
+  const [folders, setFolders] = useState<Folder[] | null>(null);
+  const [pasta, setPasta] = useState<Folder | null>(null);
+  const [tipo, setTipo] = useState<MediaType>("video");
+  const [items, setItems] = useState<Media[] | null>(null);
   const [counts, setCounts] = useState<Partial<Record<MediaType, number>>>({});
+  const [envio, setEnvio] = useState<{ feito: number; total: number } | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [busca, setBusca] = useState("");
+  const [dialogo, setDialogo] = useState<Dialogo>(null);
+  const [aberta, setAberta] = useState<Media | null>(null);
+  const [over, setOver] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   // importação de áudio por link do Instagram
-  const [linkAudio, setLinkAudio] = useState("");
+  const [link, setLink] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
-  const [linkMsg, setLinkMsg] = useState<string | null>(null);
+  const [linkErro, setLinkErro] = useState<unknown>(null);
 
-  async function importarAudioPorLink() {
-    const url = linkAudio.trim();
-    if (!url) return;
-    setLinkBusy(true);
-    setLinkMsg(null);
+  const loadFolders = () => listFolders().then(setFolders).catch(setError);
+  const loadCounts = (f: Folder) =>
+    Promise.all(TIPOS.map((t) => listMedia(t.tipo, f.id)))
+      .then((r) => setCounts(Object.fromEntries(TIPOS.map((t, i) => [t.tipo, r[i].length]))))
+      .catch(() => {});
+  async function loadItems() {
     try {
-      const media = await importMusicLink(url);
-      setLinkMsg(`✅ Importado: ${media.nome_original}`);
-      setLinkAudio("");
+      setItems(view === "musicas" ? await listMedia("music") : pasta ? await listMedia(tipo, pasta.id) : []);
+    } catch (e) {
+      setError(e);
+    }
+  }
+
+  useEffect(() => {
+    if (view === "pastas" && !pasta) loadFolders();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, pasta]);
+  useEffect(() => {
+    let vivo = true;
+    setItems(null);
+    const p = view === "musicas" ? listMedia("music") : pasta ? listMedia(tipo, pasta.id) : Promise.resolve([]);
+    p.then((x) => vivo && setItems(x)).catch((e) => vivo && setError(e));
+    return () => {
+      vivo = false;
+    };
+  }, [view, pasta?.id, tipo]);
+  useEffect(() => {
+    setCounts({});
+    if (pasta) loadCounts(pasta);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pasta?.id]);
+
+  async function enviar(files: FileList | null) {
+    if (!files?.length || envio) return;
+    const lista = Array.from(files);
+    setError(null);
+    try {
+      for (let i = 0; i < lista.length; i++) {
+        setEnvio({ feito: i, total: lista.length });
+        await uploadMedia(view === "musicas" ? "music" : tipo, lista[i], view === "musicas" ? null : pasta?.id);
+      }
+    } catch (e) {
+      setError(e);
+    } finally {
+      setEnvio(null);
+      if (inputRef.current) inputRef.current.value = "";
+      await loadItems();
+      if (pasta) loadCounts(pasta);
+    }
+  }
+
+  async function excluir(m: Media) {
+    const ok = await confirmar({
+      title: m.tipo === "music" ? "Excluir esta música?" : "Excluir esta mídia?",
+      message: "Isso não pode ser desfeito.",
+      confirmLabel: "Excluir",
+    });
+    if (!ok) return;
+    try {
+      await deleteMedia(m.id);
+      setAberta(null);
+      await loadItems();
+      if (pasta) loadCounts(pasta);
+    } catch (e) {
+      setError(e);
+    }
+  }
+
+  async function importarLink() {
+    if (!link.trim()) return;
+    setLinkBusy(true);
+    setLinkErro(null);
+    try {
+      await importMusicLink(link.trim());
+      setLink("");
+      setDialogo(null);
       await loadItems();
     } catch (e) {
-      setLinkMsg(`⚠ ${String(e)}`);
+      setLinkErro(e);
     } finally {
       setLinkBusy(false);
     }
   }
 
-  async function loadFolders() {
+  async function acaoPasta(acao: () => Promise<void>) {
     try {
-      setFolders(await listFolders());
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  useEffect(() => {
-    loadFolders();
-  }, []);
-
-  // carrega o conteúdo atual (pasta+subtipo, ou músicas)
-  async function loadItems() {
-    setLoading(true);
-    setError(null);
-    try {
-      if (view === "musicas") setItems(await listMedia("music"));
-      else if (openFolder) setItems(await listMedia(subtab, openFolder.id));
-      else setItems([]);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    loadItems();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, openFolder, subtab]);
-
-  // contagem de itens por sub-aba da pasta aberta (badge nas abas)
-  async function loadCounts(folder: Folder) {
-    try {
-      const results = await Promise.all(SUBTABS.map((s) => listMedia(s.tipo, folder.id)));
-      const c: Partial<Record<MediaType, number>> = {};
-      SUBTABS.forEach((s, i) => (c[s.tipo] = results[i].length));
-      setCounts(c);
-    } catch {
-      /* contagem é só enfeite; ignora erro */
-    }
-  }
-
-  useEffect(() => {
-    if (view === "pastas" && openFolder) loadCounts(openFolder);
-    else setCounts({});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, openFolder]);
-
-  async function onFiles(files: FileList | null) {
-    if (!files || files.length === 0) return;
-    const tipo: MediaType = view === "musicas" ? "music" : subtab;
-    const folderId = view === "musicas" ? null : openFolder?.id ?? null;
-    setLoading(true);
-    setError(null);
-    try {
-      for (const file of Array.from(files)) await uploadMedia(tipo, file, folderId);
-      await loadItems();
-      if (openFolder) loadCounts(openFolder);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function criarPasta(nome: string) {
-    try {
-      const f = await createFolder(nome);
-      setDialog(null);
-      await loadFolders();
-      setOpenFolder(f);
-      setSubtab("video");
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  async function confirmarRenomear(f: Folder, nome: string) {
-    try {
-      const atualizada = await renameFolder(f.id, nome);
-      setDialog(null);
-      await loadFolders();
-      if (openFolder?.id === f.id) setOpenFolder(atualizada);
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  async function confirmarApagar(f: Folder) {
-    try {
-      await deleteFolder(f.id);
-      setDialog(null);
-      if (openFolder?.id === f.id) setOpenFolder(null);
+      await acao();
+      setDialogo(null);
       await loadFolders();
     } catch (e) {
-      setError(String(e));
+      setError(e);
+      setDialogo(null);
     }
   }
 
-  const nomes = useMemo(() => folders.map((f) => f.nome), [folders]);
-  const filtradas = useMemo(() => {
-    const q = busca.trim().toLowerCase();
-    if (!q) return folders;
-    return folders.filter((f) => f.nome.toLowerCase().includes(q));
-  }, [folders, busca]);
+  const nomes = useMemo(() => (folders ?? []).map((f) => f.nome), [folders]);
+  const filtradas = (folders ?? []).filter((f) => f.nome.toLowerCase().includes(busca.trim().toLowerCase()));
+  const atual = TIPOS.find((t) => t.tipo === tipo)!;
 
-  const currentAccept = view === "musicas" ? "audio/*" : SUBTABS.find((s) => s.tipo === subtab)!.accept;
+  const botaoEnviar = (
+    <>
+      <button type="button" className="btn primary" disabled={!!envio} onClick={() => inputRef.current?.click()}>
+        <Upload size={16} aria-hidden="true" /> {envio ? `Enviando ${envio.feito + 1} de ${envio.total}…` : "Enviar"}
+      </button>
+      <input ref={inputRef} type="file" accept={view === "musicas" ? "audio/*" : atual.accept} multiple hidden onChange={(e) => enviar(e.target.files)} />
+    </>
+  );
+  // no computador dá para soltar arquivos em qualquer lugar da lista
+  const soltar = {
+    onDragOver: (e: React.DragEvent) => {
+      e.preventDefault();
+      setOver(true);
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false);
+    },
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      setOver(false);
+      enviar(e.dataTransfer.files);
+    },
+  };
 
   return (
     <>
-      {/* alterna entre Pastas e Músicas */}
-      <div className="folderbar">
-        <button
-          className={view === "pastas" ? "fchip active" : "fchip"}
-          onClick={() => setView("pastas")}
-        >
-          📁 Pastas
-        </button>
-        <button
-          className={view === "musicas" ? "fchip active" : "fchip"}
-          onClick={() => {
-            setView("musicas");
-            setOpenFolder(null);
-          }}
-        >
-          🎵 Músicas (universais)
-        </button>
-      </div>
+      <ErrorBanner error={error} onClose={() => setError(null)} />
 
-      {error && (
-        <div className="error">
-          ⚠️ {error}
-          <button className="error-x" aria-label="Fechar" onClick={() => setError(null)}>
-            ×
-          </button>
+      {!pasta && (
+        <div className="barra">
+          <div className="seg" role="group" aria-label="Mostrar">
+            {(["pastas", "musicas"] as const).map((v) => (
+              <button key={v} type="button" className={`seg-btn${v === view ? " active" : ""}`} aria-pressed={v === view} onClick={() => setView(v)}>
+                {v === "pastas" ? "Pastas" : "Músicas"}
+              </button>
+            ))}
+          </div>
+          {view === "pastas" ? (
+            <button type="button" className="btn primary" onClick={() => setDialogo({ kind: "criar" })}>
+              <Plus size={16} aria-hidden="true" /> Pasta
+            </button>
+          ) : (
+            <span className="barra-acoes">
+              <button type="button" className="btn" onClick={() => setDialogo({ kind: "link" })}>
+                <Link2 size={16} aria-hidden="true" /> Link
+              </button>
+              {botaoEnviar}
+            </span>
+          )}
         </div>
       )}
 
-      {/* ---------- MÚSICAS ---------- */}
-      {view === "musicas" && (
+      {/* ---------- pastas ---------- */}
+      {view === "pastas" && !pasta && (
         <>
-          <p className="sub">Músicas ficam disponíveis para todos os vídeos. Metadados removidos no upload.</p>
-          <Dropzone label="Enviar música (.mp3, .wav…)" accept="audio/*" onFiles={onFiles} />
-
-          <div className="card" style={{ marginTop: 12 }}>
-            <div className="card-main" style={{ width: "100%" }}>
-              <strong>🔗 Importar áudio do Instagram por link</strong>
-              <p className="hint">
-                Cole o link de um áudio de reels (ex.: instagram.com/reels/audio/…). Sons originais são
-                baixados completos; músicas licenciadas (Universal e afins) não têm arquivo liberado — só
-                metadados.
-              </p>
-              <div className="row" style={{ gap: 8 }}>
-                <input
-                  className="input"
-                  style={{ flex: 1 }}
-                  placeholder="https://www.instagram.com/reels/audio/…"
-                  value={linkAudio}
-                  onChange={(e) => setLinkAudio(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") importarAudioPorLink();
-                  }}
-                />
-                <button className="btn primary" onClick={importarAudioPorLink} disabled={linkBusy || !linkAudio.trim()}>
-                  {linkBusy ? "Importando…" : "Importar"}
-                </button>
-              </div>
-              {linkMsg && <div className={linkMsg.startsWith("✅") ? "hint" : "error"} style={{ marginTop: 8 }}>{linkMsg}</div>}
+          {(folders?.length ?? 0) > 8 && (
+            <label className="busca">
+              <Search size={18} aria-hidden="true" />
+              <input type="search" placeholder="Buscar pasta" value={busca} onChange={(e) => setBusca(e.target.value)} />
+            </label>
+          )}
+          {folders === null && !error && <div className="loading">Carregando…</div>}
+          {folders?.length === 0 && (
+            <div className="vazio">
+              <FolderPlus size={36} strokeWidth={1.25} aria-hidden="true" />
+              <p>Crie uma pasta para guardar os vídeos e fotos de um tema.</p>
             </div>
-          </div>
-
-          {loading && <div className="loading">Processando…</div>}
-          <ul className="list music-list">
-            {items.map((m) => (
-              <MusicRow
-                key={m.id}
-                m={m}
-                onDelete={async () => {
-                  await deleteMedia(m.id);
-                  await loadItems();
+          )}
+          {!!folders?.length && filtradas.length === 0 && <div className="vazio">Nenhuma pasta com esse nome.</div>}
+          <div className="pastas">
+            {filtradas.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className="pasta"
+                onClick={() => {
+                  setPasta(f);
+                  setTipo("video");
                 }}
-              />
+              >
+                <Thumb src={f.capa_id ? mediaThumbUrl(f.capa_id) : null} icon={<FolderIcon size={32} strokeWidth={1.25} aria-hidden="true" />} />
+                <strong>{f.nome}</strong>
+                <small>{f.total === 0 ? "Vazia" : f.total === 1 ? "1 item" : `${f.total} itens`}</small>
+              </button>
             ))}
-            {!loading && items.length === 0 && <li className="empty">Nenhuma música ainda.</li>}
-          </ul>
-        </>
-      )}
-
-      {/* ---------- PASTAS: lista ---------- */}
-      {view === "pastas" && !openFolder && (
-        <>
-          <div className="folders-toolbar">
-            <p className="sub">Cada pasta guarda vídeos, fotos e fotos hot de um mesmo projeto/tema.</p>
-            <button className="btn primary" onClick={() => setDialog({ kind: "criar" })}>
-              ＋ Nova pasta
-            </button>
           </div>
-
-          {folders.length > 8 && (
-            <input
-              className="folder-search"
-              type="search"
-              placeholder="🔎 Buscar pasta…"
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-            />
-          )}
-
-          {folders.length === 0 ? (
-            <div className="empty-state">
-              <div className="empty-state-icon">📂</div>
-              <p>Nenhuma pasta ainda.</p>
-              <button className="btn primary" onClick={() => setDialog({ kind: "criar" })}>
-                ＋ Criar primeira pasta
-              </button>
-            </div>
-          ) : filtradas.length === 0 ? (
-            <div className="empty">Nenhuma pasta encontrada para “{busca}”.</div>
-          ) : (
-            <div className="folder-grid">
-              {filtradas.map((f) => (
-                <div
-                  key={f.id}
-                  className="folder-card"
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    setOpenFolder(f);
-                    setSubtab("video");
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setOpenFolder(f);
-                      setSubtab("video");
-                    }
-                  }}
-                >
-                  <div className="folder-icon">📁</div>
-                  <div className="folder-name" title={f.nome}>
-                    {f.nome}
-                  </div>
-                  <div className="folder-actions">
-                    <button
-                      type="button"
-                      className="folder-act"
-                      title="Renomear pasta"
-                      aria-label={`Renomear ${f.nome}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDialog({ kind: "renomear", folder: f });
-                      }}
-                    >
-                      ✏️
-                    </button>
-                    <button
-                      type="button"
-                      className="folder-act danger"
-                      title="Apagar pasta"
-                      aria-label={`Apagar ${f.nome}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDialog({ kind: "apagar", folder: f });
-                      }}
-                    >
-                      🗑️
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
         </>
       )}
 
-      {/* ---------- PASTAS: dentro de uma pasta ---------- */}
-      {view === "pastas" && openFolder && (
-        <>
-          <div className="folder-head">
-            <nav className="crumbs">
-              <button className="crumb-link" onClick={() => setOpenFolder(null)}>
-                📁 Pastas
-              </button>
-              <span className="crumb-sep">›</span>
-              <span className="crumb-current">{openFolder.nome}</span>
-            </nav>
-            <button
-              className="btn sm ghost"
-              title="Renomear pasta"
-              onClick={() => setDialog({ kind: "renomear", folder: openFolder })}
+      {/* ---------- dentro de uma pasta ---------- */}
+      {pasta && (
+        <div className={over ? "soltar over" : "soltar"} {...soltar}>
+          <div className="topo">
+            <button type="button" className="iconbtn" aria-label="Voltar para as pastas" onClick={() => setPasta(null)}>
+              <ArrowLeft size={22} />
+            </button>
+            <h2>{pasta.nome}</h2>
+            <DropdownMenu
+              trigger={({ toggle }) => (
+                <button type="button" className="iconbtn" aria-label="Opções da pasta" onClick={toggle}>
+                  <Ellipsis size={22} />
+                </button>
+              )}
             >
-              ✏️ Renomear
-            </button>
+              {(close) => (
+                <>
+                  <MenuItem
+                    onClick={() => {
+                      close();
+                      setDialogo({ kind: "renomear", folder: pasta });
+                    }}
+                  >
+                    <Pencil size={16} /> Renomear
+                  </MenuItem>
+                  <MenuItem
+                    danger
+                    onClick={() => {
+                      close();
+                      setDialogo({ kind: "apagar", folder: pasta });
+                    }}
+                  >
+                    <Trash2 size={16} /> Apagar pasta
+                  </MenuItem>
+                </>
+              )}
+            </DropdownMenu>
           </div>
-
-          <nav className="tabs">
-            {SUBTABS.map((s) => {
-              const n = counts[s.tipo];
-              return (
-                <button
-                  key={s.tipo}
-                  className={s.tipo === subtab ? "tab active" : "tab"}
-                  onClick={() => setSubtab(s.tipo)}
-                >
-                  {s.label}
-                  {n != null && n > 0 && <span className="tab-count">{n}</span>}
-                </button>
-              );
-            })}
-          </nav>
-
-          <Dropzone
-            label={`Enviar ${SUBTABS.find((s) => s.tipo === subtab)!.label} para ${openFolder.nome}`}
-            accept={currentAccept}
-            onFiles={onFiles}
-          />
-
-          {loading && <div className="loading">Processando…</div>}
-          <ul className="grid">
-            {items.map((m) => (
-              <MediaCard
-                key={m.id}
-                m={m}
-                onDelete={async () => {
-                  await deleteMedia(m.id);
-                  await loadItems();
-                }}
-              />
+          <div className="chips" role="group" aria-label="Tipo de mídia">
+            {TIPOS.map((t) => (
+              <button key={t.tipo} type="button" className={`chip${t.tipo === tipo ? " active" : ""}`} aria-pressed={t.tipo === tipo} onClick={() => setTipo(t.tipo)}>
+                {t.label} {!!counts[t.tipo] && <small>{counts[t.tipo]}</small>}
+              </button>
             ))}
-            {!loading && items.length === 0 && <li className="empty">Nada aqui ainda. Envie acima.</li>}
-          </ul>
-        </>
+          </div>
+          <div className="barra">
+            <span className="uso">{atual.uso}</span>
+            {botaoEnviar}
+          </div>
+          {items === null && !error && <div className="loading">Carregando…</div>}
+          {items?.length === 0 && <div className="vazio">Nada aqui ainda.</div>}
+          <div className="fotos">
+            {items?.map((m) => (
+              <button key={m.id} type="button" className="foto" onClick={() => setAberta(m)} aria-label={m.nome_original}>
+                <Thumb src={mediaThumbUrl(m.id)} />
+                {ehVideo(m) && (
+                  <span className="foto-tempo">
+                    <Play size={10} fill="currentColor" aria-hidden="true" /> {m.duracao != null && tempo(m.duracao)}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
 
-      {/* ---------- Modais ---------- */}
-      {dialog?.kind === "criar" && (
+      {/* ---------- músicas ---------- */}
+      {view === "musicas" && (
+        <div className={over ? "soltar over" : "soltar"} {...soltar}>
+          {items === null && !error && <div className="loading">Carregando…</div>}
+          {items?.length === 0 && (
+            <div className="vazio">
+              <Music size={36} strokeWidth={1.25} aria-hidden="true" />
+              <p>As músicas daqui podem ser usadas em qualquer vídeo.</p>
+            </div>
+          )}
+          <ul className="linhas musicas">
+            {items?.map((m) => (
+              <li key={m.id}>
+                <div>
+                  <span className="corta">{m.nome_original}</span>
+                  <audio controls preload="none" src={downloadUrl(m.id)} />
+                </div>
+                <a href={downloadUrl(m.id)} download className="iconbtn" aria-label={`Baixar ${m.nome_original}`}>
+                  <Download size={18} />
+                </a>
+                <button type="button" className="iconbtn perigo" aria-label={`Excluir ${m.nome_original}`} onClick={() => excluir(m)}>
+                  <Trash2 size={18} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* ---------- folhas ---------- */}
+      {aberta && (
+        <Modal title={atual.label} onClose={() => setAberta(null)} scroll>
+          <div className="sheet-media">
+            {ehVideo(aberta) ? (
+              <video src={downloadUrl(aberta.id)} poster={mediaThumbUrl(aberta.id)} controls playsInline preload="none" />
+            ) : (
+              <Thumb src={downloadUrl(aberta.id)} />
+            )}
+          </div>
+          <p className="sheet-legenda corta">{aberta.nome_original}</p>
+          <small className="uso">{tamanho(aberta.tamanho_bytes)}</small>
+          <div className="sheet-acoes">
+            <a href={downloadUrl(aberta.id)} className="btn" download>
+              <Download size={16} aria-hidden="true" /> Baixar
+            </a>
+            <button type="button" className="btn danger" onClick={() => excluir(aberta)}>
+              <Trash2 size={16} aria-hidden="true" /> Excluir
+            </button>
+          </div>
+        </Modal>
+      )}
+      {dialogo?.kind === "link" && (
+        <Modal title="Importar áudio do Instagram" onClose={() => setDialogo(null)}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              importarLink();
+            }}
+          >
+            <ErrorBanner error={linkErro} onClose={() => setLinkErro(null)} />
+            <label className="field">
+              Link do áudio
+              <input className="modal-input" type="url" autoFocus placeholder="instagram.com/reels/audio/…" value={link} onChange={(e) => setLink(e.target.value)} />
+              <span className="field-help">Funciona com sons originais. Músicas de gravadora não podem ser baixadas.</span>
+            </label>
+            <div className="modal-actions">
+              <button type="submit" className="btn primary" disabled={linkBusy || !link.trim()}>
+                {linkBusy ? "Importando…" : "Importar"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {dialogo?.kind === "criar" && (
         <NameDialog
           title="Nova pasta"
           initial=""
-          confirmLabel="Criar pasta"
+          confirmLabel="Criar"
           placeholder="Ex.: Campanha de verão"
           taken={nomes}
-          onConfirm={criarPasta}
-          onClose={() => setDialog(null)}
+          onConfirm={(nome) =>
+            acaoPasta(async () => {
+              setPasta(await createFolder(nome));
+              setTipo("video");
+            })
+          }
+          onClose={() => setDialogo(null)}
         />
       )}
-      {dialog?.kind === "renomear" && (
+      {dialogo?.kind === "renomear" && (
         <NameDialog
           title="Renomear pasta"
-          initial={dialog.folder.nome}
+          initial={dialogo.folder.nome}
           confirmLabel="Salvar"
           placeholder="Nome da pasta"
           taken={nomes}
-          onConfirm={(nome) => confirmarRenomear(dialog.folder, nome)}
-          onClose={() => setDialog(null)}
+          onConfirm={(nome) => acaoPasta(async () => setPasta(await renameFolder(dialogo.folder.id, nome)))}
+          onClose={() => setDialogo(null)}
         />
       )}
-      {dialog?.kind === "apagar" && (
+      {dialogo?.kind === "apagar" && (
         <ConfirmDialog
-          title="Apagar pasta"
+          title={`Apagar "${dialogo.folder.nome}"?`}
           confirmLabel="Apagar pasta"
-          message={
-            <>
-              Apagar a pasta <strong>{dialog.folder.nome}</strong>? As mídias dela <strong>não</strong>{" "}
-              são apagadas — apenas saem da pasta.
-            </>
+          message="As mídias não são apagadas, só saem da pasta."
+          onConfirm={() =>
+            acaoPasta(async () => {
+              await deleteFolder(dialogo.folder.id);
+              setPasta(null);
+            })
           }
-          onConfirm={() => confirmarApagar(dialog.folder)}
-          onClose={() => setDialog(null)}
+          onClose={() => setDialogo(null)}
         />
       )}
     </>

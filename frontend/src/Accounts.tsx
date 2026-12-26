@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { MoreVertical, Pause, Pencil, Play, Plus, Save, ShieldCheck, Trash2, Wifi } from "lucide-react";
-import { DropdownMenu, MenuItem, Modal, ConfirmDialog, ErrorBanner } from "./Dialog";
+import { DropdownMenu, MenuItem, Modal, ConfirmDialog, ErrorBanner, erroMsg } from "./Dialog";
 import {
   checkProxy,
   connectAccount,
@@ -246,7 +246,7 @@ function ProxyManager({ proxies, onChange }: { proxies: Proxy[]; onChange: () =>
                 </div>
                 {p.tipo_ip === "datacenter" && (
                   <div className="meta" style={{ color: "var(--danger)" }}>
-                    ⚠ IP de data center: o Instagram costuma bloquear o login por senha (429) vindo desse tipo de IP.
+                    IP de data center: o Instagram costuma bloquear o login por senha (429) vindo desse tipo de IP.
                     Use proxy residencial ou móvel (4G) — ou conecte a conta pelo cookie sessionid.
                   </div>
                 )}
@@ -538,7 +538,7 @@ function AccountForm({
             onClick={() => setGerarFingerprint(true)}
             disabled={gerarFingerprint}
           >
-            {gerarFingerprint ? "✓ Nova fingerprint será gerada ao salvar" : "🎲 Gerar nova fingerprint"}
+            {gerarFingerprint ? "✓ Nova fingerprint será gerada ao salvar" : "Gerar nova fingerprint"}
           </button>
           <span className="hint">
             Cada conta loga de um aparelho próprio (modelo, resolução, user-agent, uuids, idioma e fuso) —
@@ -549,13 +549,13 @@ function AccountForm({
           Modo de agendamento
           <nav className="tabs" style={{ marginTop: 4 }}>
             <button type="button" className={modo === "hora" ? "tab active" : "tab"} onClick={() => setModo("hora")}>
-              🕐 Posts/hora
+              Posts/hora
             </button>
             <button type="button" className={modo === "ciclo" ? "tab active" : "tab"} onClick={() => setModo("ciclo")}>
-              🔁 Por ciclo
+              Por ciclo
             </button>
             <button type="button" className={modo === "horarios" ? "tab active" : "tab"} onClick={() => setModo("horarios")}>
-              ⏰ Horários fixos
+              Horários fixos
             </button>
           </nav>
           {modo === "hora" && (
@@ -779,10 +779,10 @@ function CaptionsManager({
 const STATUS_BADGE: Record<string, string> = {
   rascunho: "⚪ Rascunho",
   conectando: "🟡 Conectando",
-  aprovacao: "📱 Aprovar no celular",
-  pronta: "🟢 Pronta",
-  pausada: "⏸️ Pausada",
-  erro: "🔴 Erro",
+  aprovacao: "Aprovar no celular",
+  pronta: "Conectado",
+  pausada: "Pausada",
+  erro: "Desconectado",
 };
 
 function VerificationModal({
@@ -855,7 +855,7 @@ function DefaultsManager({ onChange }: { onChange: () => void }) {
         setD(data);
         setModoTab(inferScheduleMode(data)); // sincroniza a aba com o que já está salvo
       })
-      .catch((e) => setMsg(`⚠ ${String(e)}`));
+      .catch((e) => setMsg(`Erro: ${erroMsg(e)}`));
   }, []);
 
   const escolherModo = (m: ScheduleMode) => {
@@ -870,11 +870,11 @@ function DefaultsManager({ onChange }: { onChange: () => void }) {
     if (!d) return;
     setMsg(null);
     if (modo === "ciclo" && (!d.posts_por_ciclo || !d.horas_por_ciclo)) {
-      setMsg("⚠ Modo “por ciclo”: preencha X e Y (ou escolha outro modo).");
+      setMsg("Erro no modo “por ciclo”: preencha X e Y (ou escolha outro modo).");
       return;
     }
     if (modo === "horarios" && !(d.horarios_selecionados?.length)) {
-      setMsg("⚠ Modo “horários fixos”: marque ao menos um horário (ou escolha outro modo).");
+      setMsg("Erro no modo “horários fixos”: marque ao menos um horário (ou escolha outro modo).");
       return;
     }
     try {
@@ -882,7 +882,7 @@ function DefaultsManager({ onChange }: { onChange: () => void }) {
       setMsg("Configuração global salva.");
       onChange();
     } catch (e) {
-      setMsg(`⚠ ${String(e)}`);
+      setMsg(`Erro: ${erroMsg(e)}`);
     }
   };
 
@@ -893,7 +893,7 @@ function DefaultsManager({ onChange }: { onChange: () => void }) {
         {d && (
           <>
         <p className="hint">Vale para todas as contas, exceto quando a conta define um valor próprio.</p>
-        {msg && <div className={msg.startsWith("⚠") ? "error" : "hint"}>{msg}</div>}
+        {msg && <div className={msg.startsWith("Erro") ? "error" : "hint"}>{msg}</div>}
         <div className="checkrow" style={{ gap: 12, marginTop: 10, flexWrap: "wrap" }}>
           <label className="field">
             Janela — início
@@ -912,13 +912,13 @@ function DefaultsManager({ onChange }: { onChange: () => void }) {
           Modo de agendamento
           <nav className="tabs" style={{ marginTop: 4 }}>
             <button type="button" className={modo === "hora" ? "tab active" : "tab"} onClick={() => escolherModo("hora")}>
-              🕐 Posts/hora
+              Posts/hora
             </button>
             <button type="button" className={modo === "ciclo" ? "tab active" : "tab"} onClick={() => escolherModo("ciclo")}>
-              🔁 Por ciclo
+              Por ciclo
             </button>
             <button type="button" className={modo === "horarios" ? "tab active" : "tab"} onClick={() => escolherModo("horarios")}>
-              ⏰ Horários fixos
+              Horários fixos
             </button>
           </nav>
           {modo === "hora" && (
@@ -986,9 +986,9 @@ function DefaultsManager({ onChange }: { onChange: () => void }) {
 }
 
 const TIPO_IP_LABEL: Record<string, string> = {
-  residencial: "🏠 Residencial",
-  movel: "📱 Móvel",
-  datacenter: "🏢 Data center",
+  residencial: "Residencial",
+  movel: "Móvel",
+  datacenter: "Data center",
 };
 
 /** Minutos que faltam até `ate` (0 se já passou ou não há trava). */
@@ -1059,7 +1059,7 @@ function ApprovalModal({
     <Modal title={`Aprovar login — @${account.username}`} onClose={onClose}>
       <ErrorBanner error={erro} onClose={() => setErro(null)} />
       {estado === "aprovado" ? (
-        <p style={{ fontSize: "1.1rem", textAlign: "center" }}>✅ Aprovado! @{account.username} está conectada.</p>
+        <p style={{ fontSize: "1.1rem", textAlign: "center" }}>Aprovado! @{account.username} está conectada.</p>
       ) : estado === "expirado" ? (
         <p className="hint">
           O pedido expirou antes da aprovação. Feche e clique em <strong>Conectar</strong> de novo — vai aparecer um
@@ -1078,7 +1078,7 @@ function ApprovalModal({
             {numero}
           </div>
           <p className="hint" style={{ textAlign: "center" }}>
-            ⏳ Aguardando você tocar… depois volte para esta tela — o Nitro conecta sozinho.
+            Aguardando você tocar… depois volte para esta tela — o Nitro conecta sozinho.
             <br />
             Se o celular mostrar outros números (sem o {numero}), é de uma tentativa antiga: feche essa notificação e
             não toque em “Não fui eu”.
@@ -1090,9 +1090,9 @@ function ApprovalModal({
             Abra o Instagram no celular onde <strong>@{account.username}</strong> já está logada. Na notificação
             “É você tentando entrar?”, toque em:
           </p>
-          <div style={{ fontSize: "2.2rem", fontWeight: 800, textAlign: "center", margin: "8px 0" }}>✅ Fui eu</div>
+          <div style={{ fontSize: "2.2rem", fontWeight: 800, textAlign: "center", margin: "8px 0" }}>Fui eu</div>
           <p className="hint" style={{ textAlign: "center" }}>
-            ⏳ Aguardando você aprovar… depois volte para esta tela — o Nitro conecta sozinho.
+            Aguardando você aprovar… depois volte para esta tela — o Nitro conecta sozinho.
             <br />
             Não toque em “Não fui eu”.
           </p>
@@ -1214,16 +1214,16 @@ export default function Accounts() {
 
       <nav className="tabs">
         <button type="button" className={tab === "contas" ? "tab active" : "tab"} onClick={() => setTab("contas")}>
-          📱 Contas ({accounts.length})
+          Perfis
         </button>
         <button type="button" className={tab === "proxies" ? "tab active" : "tab"} onClick={() => setTab("proxies")}>
-          🛡️ Proxies ({proxies.length})
+          Proxies
         </button>
         <button type="button" className={tab === "global" ? "tab active" : "tab"} onClick={() => setTab("global")}>
-          ⚙️ Configuração geral
+          Padrões
         </button>
         <button type="button" className={tab === "legendas" ? "tab active" : "tab"} onClick={() => setTab("legendas")}>
-          ✍️ Legendas ({captions.length})
+          Legendas
         </button>
       </nav>
 
@@ -1233,71 +1233,79 @@ export default function Accounts() {
 
       {tab === "contas" && (
         <>
-      <div className="selbar" style={{ marginBottom: 12 }}>
-        <span>{accounts.length} conta(s)</span>
+      <div className="barra">
+        <span>{accounts.length === 1 ? "1 perfil" : `${accounts.length} perfis`}</span>
         <button className="btn primary sm" onClick={() => setFormFor("new")}>
-          <Plus size={14} /> Adicionar conta
+          <Plus size={16} /> Perfil
         </button>
       </div>
 
       <ul className="list">
         {accounts.map((a) => (
           <li key={a.id} className="card">
-            <div className="card-main">
-              <strong>
-                @{a.username} <span className="badge">{a.nome_interno}</span>
-              </strong>
-              {/* 1ª linha: a SITUAÇÃO da conta (o que importa agora). 2ª: a configuração. */}
-              <div className="acc-line" aria-label="Situação">
+            <div className="card-main perfil">
+              <strong>@{a.username}</strong>
+              <div className="perfil-sit">
                 {!a.ativa ? (
-                  <span className="pill st-danger">⛔ Desativada — não publica nada</span>
+                  <span className="sit s-parado">Desativado</span>
                 ) : a.automation_status === "pausada" && a.status === "pronta" ? (
-                  <span className="pill st-warn">⏸️ Pausada</span>
+                  <span className="sit s-parado">Pausado</span>
                 ) : (
-                  <span className="pill">{STATUS_BADGE[a.status]}</span>
+                  <span className={`sit s-${a.status === "pronta" ? "ligado" : a.status === "erro" ? "falha" : "parado"}`}>{STATUS_BADGE[a.status]}</span>
                 )}
-                {a.stories_enabled && <span className="pill">📖 Stories automáticos ligados</span>}
+                {a.nome_interno !== a.username && <span>{a.nome_interno}</span>}
               </div>
-              <div className="meta acc-line" aria-label="Configuração">
-                <span>{a.senha_configurada ? "✓ Senha salva" : <span className="st-warn">✗ Sem senha</span>}</span>
-                <span>{a.session_configurada ? "✓ Sessão salva" : <span className="st-warn">✗ Sem sessão</span>}</span>
-                {a.sessionid_configurada && <span>✓ Cookie de sessão</span>}
-                {a.proxy && (
-                  <span>
-                    {PROXY_DOT[a.proxy.status]} Proxy {a.proxy.nome_interno}
-                  </span>
-                )}
-                <span>
-                  {a.horarios_selecionados?.length
-                    ? `⏰ ${a.horarios_selecionados.length} horário(s) fixo(s) por dia`
-                    : a.posts_por_ciclo && a.horas_por_ciclo
-                      ? `${a.posts_por_ciclo} post(s) a cada ${a.horas_por_ciclo}h`
-                      : a.posts_por_hora
-                        ? `${a.posts_por_hora} post(s) por hora`
-                        : "Ritmo padrão de posts"}
-                </span>
-                <span>
-                  {a.janela_inicio && a.janela_fim
-                    ? `Publica das ${a.janela_inicio} às ${a.janela_fim}`
-                    : "Publica em qualquer horário"}
-                </span>
-                {a.fingerprint_resumo && <span>🎭 {a.fingerprint_resumo}</span>}
-              </div>
-              {a.ultimo_erro && !a.aprovacao_numero && (
-                <div className="meta" style={{ color: "var(--danger)" }}>⚠ {a.ultimo_erro}</div>
-              )}
+              {a.ultimo_erro && !a.aprovacao_numero && <p className="perfil-erro">{a.ultimo_erro}</p>}
+              <details>
+                <summary>Detalhes</summary>
+                <dl>
+                  <dt>Ritmo</dt>
+                  <dd>
+                    {a.horarios_selecionados?.length
+                      ? `${a.horarios_selecionados.length} horários fixos por dia`
+                      : a.posts_por_ciclo && a.horas_por_ciclo
+                        ? `${a.posts_por_ciclo} posts a cada ${a.horas_por_ciclo}h`
+                        : a.posts_por_hora
+                          ? `${a.posts_por_hora} posts por hora`
+                          : "Padrão"}
+                  </dd>
+                  <dt>Horário</dt>
+                  <dd>{a.janela_inicio && a.janela_fim ? `${a.janela_inicio} às ${a.janela_fim}` : "Qualquer"}</dd>
+                  <dt>Stories</dt>
+                  <dd>{a.stories_enabled ? "Automáticos" : "Desligados"}</dd>
+                  <dt>Acesso</dt>
+                  <dd>
+                    {[a.senha_configurada && "senha", a.session_configurada && "sessão", a.sessionid_configurada && "cookie"].filter(Boolean).join(", ") ||
+                      "Nada salvo"}
+                  </dd>
+                  {a.proxy && (
+                    <>
+                      <dt>Proxy</dt>
+                      <dd>
+                        {PROXY_DOT[a.proxy.status]} {a.proxy.nome_interno}
+                      </dd>
+                    </>
+                  )}
+                  {a.fingerprint_resumo && (
+                    <>
+                      <dt>Aparelho</dt>
+                      <dd>{a.fingerprint_resumo}</dd>
+                    </>
+                  )}
+                </dl>
+              </details>
             </div>
             <div className="card-actions" style={{ flexWrap: "wrap" }}>
               {a.aprovacao_numero && (
                 <button className="btn primary sm" onClick={() => setAprovPara(a.id)}>
-                  📱 {a.aprovacao_numero === "?" ? "Aprovar (Fui eu)" : `Tocar ${a.aprovacao_numero}`} no celular
+                  {a.aprovacao_numero === "?" ? "Aprovar (Fui eu)" : `Tocar ${a.aprovacao_numero}`} no celular
                 </button>
               )}
               {(() => {
                 const travado = minutosRestantes(a.login_bloqueado_ate, agora);
                 return (
                   <button
-                    className="btn primary sm"
+                    className={a.status === "pronta" ? "btn sm" : "btn primary sm"}
                     onClick={() => conectar(a)}
                     disabled={connecting === a.id || travado > 0}
                     title={
@@ -1306,7 +1314,7 @@ export default function Accounts() {
                         : undefined
                     }
                   >
-                    {connecting === a.id ? "Conectando…" : travado > 0 ? `⏳ Aguarde ${travado} min` : "🔗 Conectar"}
+                    {connecting === a.id ? "Conectando…" : travado > 0 ? `Aguarde ${travado} min` : a.status === "pronta" ? "Reconectar" : "Conectar"}
                   </button>
                 );
               })()}
@@ -1331,7 +1339,7 @@ export default function Accounts() {
                         close();
                       }}
                     >
-                      {a.ativa ? <>⛔ Desativar</> : <>✅ Ativar</>}
+                      {a.ativa ? <>Desativar</> : <>Ativar</>}
                     </MenuItem>
                     {a.session_configurada && (
                       <MenuItem

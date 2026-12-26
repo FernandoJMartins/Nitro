@@ -33,21 +33,20 @@ export default function ApiKeys() {
       </p>
       <ErrorBanner error={error} onClose={() => setError(null)} />
 
-      <div className="uploader" style={{ flexDirection: "row", alignItems: "center" }}>
+      <div className="nova-chave">
         <input
-          placeholder="Nome da chave (ex.: n8n, Zapier)"
+          placeholder="Nome da chave (ex.: n8n)"
           value={nome}
           onChange={(e) => setNome(e.target.value)}
-          style={{ flex: 1 }}
         />
         <button className="btn primary" onClick={criar}>
-          + Gerar chave
+          Gerar
         </button>
       </div>
 
       {novaChave && (
         <div className="keybox">
-          <strong>⚠️ Copie agora — esta chave só aparece uma vez:</strong>
+          <strong>Copie agora — esta chave só aparece uma vez:</strong>
           <code className="keyval">{novaChave}</code>
           <button className="btn" onClick={() => navigator.clipboard.writeText(novaChave)}>
             Copiar
@@ -89,7 +88,7 @@ export default function ApiKeys() {
       </ul>
 
       <div className="apidoc">
-        <h3>📖 Exemplo de uso</h3>
+        <h3>Exemplo de uso</h3>
         <pre>{`curl -X GET \\
   "${location.origin}/api/v1/videos/history" \\
   -H "Authorization: Bearer SUA_CHAVE"`}</pre>

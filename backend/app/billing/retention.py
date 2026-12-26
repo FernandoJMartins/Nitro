@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..database import SessionLocal
 from ..models import GeneratedVideo, User
+from ..services import thumbs
 
 logger = logging.getLogger("nitro.retention")
 
@@ -102,6 +103,7 @@ def delete_after_publish(db: Session, content) -> bool:
                 return False
         if _ativos_com_arquivo(db, gv.caminho):
             return False  # mesmo vídeo ainda agendado em outra postagem
+        thumbs.miniatura(gv.caminho)  # guarda a imagem para o histórico antes de apagar o vídeo
         (settings.storage_path / gv.caminho).unlink(missing_ok=True)
         content.generated_video_id = None
         db.delete(gv)
@@ -121,6 +123,7 @@ def _loop() -> None:
             n = purge_expired_videos(db)
             HEARTBEAT["ultima_execucao_em"] = datetime.now(timezone.utc)
             HEARTBEAT["removidos"] = n
+            thumbs.limpar_antigas()
         except Exception:  # noqa: BLE001 — o loop nunca pode morrer
             logger.exception("Falha na retenção de vídeos")
         finally:

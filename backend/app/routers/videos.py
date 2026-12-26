@@ -23,7 +23,7 @@ from ..database import get_db
 from ..deps import get_current_user, get_user_for_file
 from ..models import GeneratedVideo, Job, Media, Phrase, PhraseType, User
 from ..schemas import BulkRequest, GeneratedVideoOut, JobOut, StripesConfig
-from ..services import bulk, video
+from ..services import bulk, thumbs, video
 from ..services.bulk import BulkConfig
 
 router = APIRouter(prefix="/api/v1/videos", tags=["videos"])
@@ -419,6 +419,14 @@ def download_history_zip(
         media_type="application/zip",
         headers={"Content-Disposition": 'attachment; filename="videos.zip"'},
     )
+
+
+@router.get("/{video_id}/thumb")
+def video_thumb(video_id: int, db: Session = Depends(get_db), user: User = Depends(get_user_for_file)):
+    gv = db.get(GeneratedVideo, video_id)
+    if gv is None or gv.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Vídeo não encontrado")
+    return thumbs.resposta(gv.caminho)
 
 
 @router.get("/{video_id}/download")

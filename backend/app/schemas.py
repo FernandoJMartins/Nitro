@@ -78,6 +78,8 @@ class FolderOut(BaseModel):
     id: int
     nome: str
     criado_em: datetime
+    total: int = 0  # mídias na pasta
+    capa_id: int | None = None  # mídia mais recente (miniatura da pasta)
 
 
 # ---------- Tipos de frase ----------
@@ -93,6 +95,7 @@ class PhraseTypeOut(BaseModel):
     nome: str
     descricao: str | None
     criado_em: datetime
+    total: int = 0  # frases neste tipo
 
 
 class PhraseTypeShareOut(BaseModel):

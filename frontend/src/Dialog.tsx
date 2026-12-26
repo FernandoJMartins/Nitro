@@ -247,9 +247,6 @@ export function ErrorBanner({ error, onClose }: { error: unknown; onClose?: () =
   if (!error) return null;
   return (
     <div className="error" role="alert">
-      <span className="error-icon" aria-hidden="true">
-        ⚠️
-      </span>{" "}
       {erroMsg(error)}
       {onClose && (
         <button type="button" className="error-x" aria-label="Fechar aviso de erro" title="Fechar" onClick={onClose}>

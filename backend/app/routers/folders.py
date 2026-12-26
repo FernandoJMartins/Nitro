@@ -6,7 +6,7 @@ Uma pasta guarda vídeos + fotos + fotos hot juntos. Músicas são universais
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -33,7 +33,20 @@ def create_folder(body: FolderCreate, db: Session = Depends(get_db), user: User 
 
 @router.get("", response_model=list[FolderOut])
 def list_folders(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    return list(db.scalars(select(Folder).where(Folder.user_id == user.id).order_by(Folder.nome)))
+    pastas = list(db.scalars(select(Folder).where(Folder.user_id == user.id).order_by(Folder.nome)))
+    linhas = db.execute(
+        select(Media.folder_id, func.count(Media.id), func.max(Media.id))
+        .where(Media.user_id == user.id, Media.folder_id.is_not(None))
+        .group_by(Media.folder_id)
+    )
+    resumo = {fid: (total, capa) for fid, total, capa in linhas}
+    return [
+        FolderOut(
+            id=p.id, nome=p.nome, criado_em=p.criado_em,
+            total=resumo.get(p.id, (0, None))[0], capa_id=resumo.get(p.id, (0, None))[1],
+        )
+        for p in pastas
+    ]
 
 
 @router.patch("/{folder_id}", response_model=FolderOut)

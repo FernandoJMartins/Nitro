@@ -3,13 +3,11 @@ import { irPara } from "./nav";
 import { PUB_STATUS_LABEL } from "./labels";
 import {
   AlertTriangle,
-  BookImage,
   Check,
   ChevronDown,
   ChevronUp,
   Clock,
   ImagePlus,
-  Library,
   Link as LinkIcon,
   Link2,
   Loader,
@@ -21,7 +19,6 @@ import {
   Save,
   Trash2,
   UploadCloud,
-  User,
   Users,
   X,
   type LucideIcon,
@@ -32,6 +29,7 @@ import {
   createSharedStory,
   deleteSharedStory,
   downloadUrl,
+  mediaThumbUrl,
   getStoryConfig,
   listAccounts,
   listFolders,
@@ -189,18 +187,6 @@ function planoDoDraft(m: StoryDraft) {
 
 function plural(n: number, um: string, varios: string) {
   return `${n} ${n === 1 ? um : varios}`;
-}
-
-function Secao({ n, titulo, dica }: { n: number; titulo: string; dica?: string }) {
-  return (
-    <h2 className="section-title">
-      <span className="step" aria-hidden="true">
-        {n}
-      </span>
-      {titulo}
-      {dica && <span className="hint">{dica}</span>}
-    </h2>
-  );
 }
 
 /** Sem texto, o botão mostra o domínio do link (igual ao envio no Instagram). */
@@ -433,7 +419,7 @@ function BibliotecaModal({
               onClick={() => toggleSel(m.id)}
             >
               {isVideo ? (
-                <video className="thumb" src={downloadUrl(m.id)} preload="metadata" muted />
+                <img className="thumb" src={mediaThumbUrl(m.id)} alt="" loading="lazy" />
               ) : (
                 <img className="thumb" src={downloadUrl(m.id)} alt="" />
               )}
@@ -882,15 +868,10 @@ interface HistoryItem extends StoryHistory {
 }
 
 type Aba = "conta" | "compartilhado" | "historico";
-const ABAS: { id: Aba; label: string; icon: LucideIcon; desc: string }[] = [
-  { id: "conta", label: "Por conta", icon: User, desc: "Stories de uma conta só. Escolha a conta e crie ou edite os stories dela." },
-  {
-    id: "compartilhado",
-    label: "Várias contas",
-    icon: Users,
-    desc: "Um story criado uma vez e publicado em todas as contas que você marcar.",
-  },
-  { id: "historico", label: "Histórico", icon: Library, desc: "O que já foi publicado, o que está agendado e o que deu erro." },
+const ABAS: { id: Aba; label: string }[] = [
+  { id: "conta", label: "Por perfil" },
+  { id: "compartilhado", label: "Em vários" },
+  { id: "historico", label: "Histórico" },
 ];
 const ABA_KEY = "nitro.stories.aba";
 
@@ -1202,7 +1183,6 @@ export default function Stories() {
     });
   }
 
-  const abaAtual = ABAS.find((a) => a.id === aba)!;
   const editorInicial: StoryDraft | null = !editor
     ? null
     : editor.idx === null
@@ -1213,9 +1193,8 @@ export default function Stories() {
 
   return (
     <div className="stories-page">
-      <div className="stabs" role="tablist" aria-label="Seções de stories">
+      <div className="seg" role="tablist" aria-label="Seções de stories">
         {ABAS.map((a) => {
-          const Icon = a.icon;
           return (
             <button
               key={a.id}
@@ -1224,15 +1203,14 @@ export default function Stories() {
               id={`stab-${a.id}`}
               aria-selected={aba === a.id}
               aria-controls="stab-panel"
-              className={aba === a.id ? "stab active" : "stab"}
+              className={aba === a.id ? "seg-btn active" : "seg-btn"}
               onClick={() => setAba(a.id)}
             >
-              <Icon size={16} aria-hidden="true" /> {a.label}
+              {a.label}
             </button>
           );
         })}
       </div>
-      <p className="stabs-desc">{abaAtual.desc}</p>
 
       {msg && (
         <div className="notice-ok" role="status">
@@ -1257,44 +1235,30 @@ export default function Stories() {
 
         {aba === "conta" && accounts.length > 0 && (
           <>
-            <Secao n={1} titulo="Escolha a conta" />
-            <div className="card">
-              <div className="card-main" style={{ width: "100%" }}>
-                <label className="field" style={{ maxWidth: 420 }}>
-                  Conta
-                  <select value={accountId} onChange={(e) => setAccountId(e.target.value ? Number(e.target.value) : "")}>
-                    <option value="">— Escolha a conta —</option>
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        @{a.username} · {a.nome_interno}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {acc && (
-                  <p className={`sauto ${acc.stories_enabled ? "on" : "off"}`}>
-                    {acc.stories_enabled ? (
-                      <>
-                        <BookImage size={15} aria-hidden="true" /> Stories automáticos <strong>ligados</strong> nesta conta.
-                      </>
-                    ) : (
-                      <>
-                        <AlertTriangle size={15} aria-hidden="true" /> Stories automáticos <strong>desligados</strong> nesta
-                        conta: nada será publicado sozinho. Para ligar, vá em Contas e marque “Stories automáticos”.{" "}
-                        <button type="button" className="linkbtn" onClick={() => irPara("/contas")}>
-                          Ir para Contas
-                        </button>
-                      </>
-                    )}
-                  </p>
-                )}
-              </div>
-            </div>
+            <select
+              className="stories-perfil"
+              aria-label="Perfil"
+              value={accountId}
+              onChange={(e) => setAccountId(e.target.value ? Number(e.target.value) : "")}
+            >
+              <option value="">Escolha o perfil</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  @{a.username}
+                </option>
+              ))}
+            </select>
+            {acc && !acc.stories_enabled && (
+              <button type="button" className="aviso" onClick={() => irPara("/contas")}>
+                <AlertTriangle size={18} aria-hidden="true" />
+                <span>Stories automáticos estão desligados neste perfil.</span>
+                <b>Ligar</b>
+              </button>
+            )}
 
             {acc && (
               <>
-                <Secao n={2} titulo={`Stories da @${acc.username}`} />
-                {carregandoConta ? (
+                                {carregandoConta ? (
                   <div className="loading">Carregando stories…</div>
                 ) : (
                   <ul className="smodels-grid">

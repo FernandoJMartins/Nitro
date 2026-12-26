@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from ... import security
 from ...config import settings
+from ...services import push
 from ..models import Account, AudioAsset, Content, Proxy, Publication
 from ..platforms.base import PlatformAdapter, PublishContext, SessionExpiredError
 from ..platforms.instagram import InstagramAdapter
@@ -117,6 +118,8 @@ def execute_publication(db: Session, publication: Publication) -> None:
             account.automation_status = "pausada"
             db.commit()
             _fail_or_retry(db, publication, account, f"Proxy indisponível: {proxy.ultimo_erro}")
+            # a publicação fica em espera (conta pausada), então sem este aviso ninguém saberia
+            push.avisar_proxy_fora(account.user_id, account.username)
             return
         publication.proxy_id_usado = proxy.id
 
@@ -137,6 +140,7 @@ def execute_publication(db: Session, publication: Publication) -> None:
                 "Sessão caiu — reconecte a conta (o Nitro não entra sozinho com a senha)."
                 + (f" Motivo: {motivo}" if motivo else ""),
             )
+            push.avisar_desconectado(account.user_id, account.username)
             return
 
         if content.kind == "story":
@@ -161,11 +165,14 @@ def execute_publication(db: Session, publication: Publication) -> None:
             return
 
         publication.status = "PUBLISHED"
+        # tolerante de propósito: o post JÁ saiu; um erro aqui faria postar de novo
+        publication.plataforma_id = str(getattr(result, "external_id", None) or "").split(",")[0][:64] or None
         publication.confirmado_em = datetime.now(timezone.utc)
         account.ultimo_post_em = publication.confirmado_em
         account.ultimo_erro = None
         db.commit()
         log_event(db, "Publicação confirmada", account_id=account.id, publication_id=publication.id)
+        push.avisar_publicado(account.user_id, account.username, content.kind)
         from ...billing.retention import delete_after_publish  # noqa: PLC0415
 
         delete_after_publish(db, content)
@@ -177,6 +184,7 @@ def execute_publication(db: Session, publication: Publication) -> None:
         account.ultimo_erro_em = datetime.now(timezone.utc)
         db.commit()
         _fail_or_retry(db, publication, account, f"Sessão expirada: {exc}")
+        push.avisar_desconectado(account.user_id, account.username)
     except Exception as exc:  # noqa: BLE001 — isola a falha nesta conta/publicação
         _fail_or_retry(db, publication, account, str(exc))
     finally:
@@ -198,6 +206,7 @@ def _fail_or_retry(db: Session, publication: Publication, account: Account, moti
             publication_id=publication.id,
             nivel="erro",
         )
+        push.avisar_falha(account.user_id, account.username, publication.content.kind, motivo)
     else:
         publication.status = "RETRYING"
         publication.scheduled_at = datetime.now(timezone.utc) + RETRY_BACKOFF * publication.tentativas

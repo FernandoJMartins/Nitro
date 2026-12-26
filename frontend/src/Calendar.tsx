@@ -1,445 +1,264 @@
 import { useEffect, useMemo, useState, type DragEvent } from "react";
-import { KIND_LABEL, pubStatus } from "./labels";
-import { ErrorBanner, confirmar } from "./Dialog";
-import {
-  AlertTriangle,
-  BookImage,
-  Calendar as CalendarIcon,
-  CalendarDays,
-  CalendarRange,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Clapperboard,
-  Clock,
-  Loader,
-  RefreshCw,
-  Trash2,
-  UploadCloud,
-  X,
-  Zap,
-  type LucideIcon,
-} from "lucide-react";
-import {
-  cancelPublications,
-  getCalendar,
-  postNowPublications,
-  reschedulePublication,
-  type CalendarItem,
-  type PublicationStatus,
-} from "./api";
+import { ChevronLeft, ChevronRight, Eye } from "lucide-react";
+import { ErrorBanner } from "./Dialog";
+import { PostSheet, PostTile, Thumb, TotalViews, chaveDia, hora, movivel, nomeDia, situacao } from "./posts";
+import { contentThumbUrl, getCalendar, reschedulePublication, type CalendarItem } from "./api";
 
-type View = "day" | "week" | "month";
+type View = "mes" | "semana";
+const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 
-const STATUS_ICON: Record<PublicationStatus, LucideIcon> = {
-  PENDING: Clock,
-  UPLOADING: UploadCloud,
-  PROCESSING: Loader,
-  PUBLISHED: Check,
-  FAILED: AlertTriangle,
-  RETRYING: RefreshCw,
-  CANCELLED: X,
-};
+const zerar = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const somar = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 
-const VIEWS: { key: View; label: string; Icon: LucideIcon }[] = [
-  { key: "day", label: "Dia", Icon: CalendarDays },
-  { key: "week", label: "Semana", Icon: CalendarRange },
-  { key: "month", label: "Mês", Icon: CalendarIcon },
-];
-
-const DAY_LABEL = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
-
-function startOfDay(d: Date): Date {
-  const x = new Date(d);
-  x.setHours(0, 0, 0, 0);
-  return x;
-}
-function addDays(d: Date, n: number): Date {
-  const x = new Date(d);
-  x.setDate(x.getDate() + n);
-  return x;
-}
-function iso(d: Date): string {
-  return d.toISOString();
-}
-function keyOf(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${dd}`;
-}
-
-/** Cor estável por conta — indica visualmente a conta responsável pela publicação. */
-function accountColor(username: string): string {
-  let h = 0;
-  for (let i = 0; i < username.length; i++) h = (h * 31 + username.charCodeAt(i)) % 360;
-  return `hsl(${h}, 55%, 45%)`;
-}
-
-function ItemChip({
-  item,
-  draggable,
-  selectable,
-  selected,
-  onDragStart,
-  onDragEnd,
-  onToggle,
-}: {
-  item: CalendarItem;
-  draggable: boolean;
-  selectable: boolean;
-  selected: boolean;
-  onDragStart: (e: DragEvent<HTMLDivElement>) => void;
-  onDragEnd: () => void;
-  onToggle: () => void;
-}) {
-  const color = accountColor(item.account_username);
-  const when = new Date(item.scheduled_at);
-  const StatusIcon = STATUS_ICON[item.status];
-  const KindIcon = item.kind === "story" ? BookImage : Clapperboard;
+/** Faixa do dia: proporção de postados, falhas e na fila. */
+function Faixa({ posts }: { posts: CalendarItem[] }) {
+  const ok = posts.filter((p) => situacao(p) === "ok").length;
+  const falha = posts.filter((p) => situacao(p) === "falha").length;
+  const fila = posts.length - ok - falha;
   return (
-    <div
-      className={`cal-chip ${draggable ? "draggable" : ""} ${selected ? "selected" : ""} st-${item.status.toLowerCase()}`}
-      draggable={draggable}
-      onClick={() => selectable && onToggle()}
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      title={`${KIND_LABEL[item.kind] ?? item.kind} · ${pubStatus(item.status)} · @${item.account_username}\n${when.toLocaleString("pt-BR")}`}
-    >
-      <span className="cal-dot" style={{ background: color }} />
-      <span className="cal-icon">
-        <StatusIcon size={12} strokeWidth={2.5} />
-      </span>
-      <span className="cal-acc">@{item.account_username}</span>
-      <span className="cal-kind">
-        <KindIcon size={12} />
-      </span>
-      <span className="cal-time">{when.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
-    </div>
+    <span className="faixa">
+      {ok > 0 && <i className="b-ok" style={{ flex: ok }} />}
+      {falha > 0 && <i className="b-falha" style={{ flex: falha }} />}
+      {fila > 0 && <i className="b-fila" style={{ flex: fila }} />}
+    </span>
   );
 }
 
+/** Junta posts próximos (mesma faixa de 2h) para as capas não se cobrirem. */
+function agrupar(posts: CalendarItem[]): CalendarItem[][] {
+  const m = new Map<number, CalendarItem[]>();
+  for (const p of posts) {
+    const k = Math.floor(new Date(p.scheduled_at).getHours() / 2);
+    m.set(k, [...(m.get(k) ?? []), p]);
+  }
+  return [...m.values()];
+}
+
 export default function Calendar() {
-  const [view, setView] = useState<View>("day");
-  const [anchor, setAnchor] = useState<Date>(new Date());
-  const [items, setItems] = useState<CalendarItem[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [dragging, setDragging] = useState<number | null>(null);
-  const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [busy, setBusy] = useState<string | null>(null);
+  const [view, setView] = useState<View>("mes");
+  const [dia, setDia] = useState(() => zerar(new Date()));
+  const [itens, setItens] = useState<CalendarItem[]>([]);
+  const [aberto, setAberto] = useState<CalendarItem | null>(null);
+  const [alvo, setAlvo] = useState<string | null>(null); // dia sob o post sendo arrastado
+  const [error, setError] = useState<unknown>(null);
+  const [versao, setVersao] = useState(0);
+  const recarregar = () => setVersao((v) => v + 1);
 
-  // selecionáveis: pendentes/retry/falhas — publicado e em execução não dá para mexer
-  const selectable = (s: PublicationStatus) => s === "PENDING" || s === "RETRYING" || s === "FAILED";
+  const mes = dia.getFullYear() * 12 + dia.getMonth();
+  const dias = useMemo(() => {
+    const semana = somar(dia, -dia.getDay());
+    if (view === "semana") return Array.from({ length: 7 }, (_, i) => somar(semana, i));
+    const primeiro = new Date(dia.getFullYear(), dia.getMonth(), 1);
+    const ultimo = new Date(dia.getFullYear(), dia.getMonth() + 1, 0);
+    const n = Math.ceil((primeiro.getDay() + ultimo.getDate()) / 7) * 7;
+    return Array.from({ length: n }, (_, i) => somar(primeiro, i - primeiro.getDay()));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, view === "mes" ? mes : chaveDia(somar(dia, -dia.getDay()))]);
 
-  function toggle(c: CalendarItem) {
-    if (!selectable(c.status)) return;
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(c.publication_id)) next.delete(c.publication_id);
-      else next.add(c.publication_id);
-      return next;
-    });
-  }
+  useEffect(() => {
+    let vivo = true;
+    getCalendar(dias[0].toISOString(), somar(dias[dias.length - 1], 1).toISOString())
+      .then((x) => vivo && setItens(x.filter((i) => i.status !== "CANCELLED")))
+      .catch((e) => vivo && setError(e));
+    return () => {
+      vivo = false;
+    };
+  }, [dias, versao]);
 
-  async function desprogramar() {
-    if (selected.size === 0) return;
-    if (
-      !(await confirmar({
-        title: "Tirar do calendário?",
-        message: `${selected.size} publicação(ões) sairão do calendário e voltarão para a fila de aprovação. Nada é apagado.`,
-        confirmLabel: "Tirar do calendário",
-      }))
-    )
-      return;
-    setBusy("cancel");
-    try {
-      await cancelPublications([...selected]);
-      setSelected(new Set());
-      refresh();
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(null);
+  const porDia = useMemo(() => {
+    const m = new Map<string, CalendarItem[]>();
+    for (const i of itens) {
+      const k = chaveDia(new Date(i.scheduled_at));
+      m.set(k, [...(m.get(k) ?? []), i]);
     }
-  }
+    return m;
+  }, [itens]);
 
-  async function postarAgora() {
-    if (selected.size === 0) return;
-    if (
-      !(await confirmar({
-        title: "Publicar agora?",
-        message: `${selected.size} publicação(ões) serão publicadas agora, sem esperar o horário marcado.`,
-        confirmLabel: "Publicar agora",
-        tone: "primary",
-      }))
-    )
-      return;
-    setBusy("now");
-    try {
-      await postNowPublications([...selected]);
-      setSelected(new Set());
-      refresh();
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(null);
-    }
-  }
+  const hoje = chaveDia(new Date());
+  const doDia = porDia.get(chaveDia(dia)) ?? [];
+  const mover = (n: number) => setDia(view === "mes" ? new Date(dia.getFullYear(), dia.getMonth() + n, 1) : somar(dia, n * 7));
+  const mesNome = dia.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }).replace(" de ", " ");
+  const titulo =
+    view === "mes"
+      ? mesNome[0].toUpperCase() + mesNome.slice(1)
+      : `${dias[0].getDate()} a ${dias[6].toLocaleDateString("pt-BR", { day: "numeric", month: "short" }).replace(".", "")}`;
 
-  const firstDay = useMemo(() => {
-    if (view === "month") {
-      const d = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
-      return addDays(d, -d.getDay());
-    }
-    if (view === "week") return addDays(startOfDay(anchor), -anchor.getDay());
-    return startOfDay(anchor);
-  }, [view, anchor]);
+  const arrastar = (p: CalendarItem) => (e: DragEvent) => {
+    e.dataTransfer.setData("text/plain", String(p.publication_id));
+    e.dataTransfer.effectAllowed = "move";
+  };
 
-  const lastDay = useMemo(() => {
-    if (view === "month") return addDays(firstDay, 42);
-    if (view === "week") return addDays(firstDay, 7);
-    return addDays(firstDay, 1);
-  }, [view, firstDay]);
-
-  function refresh() {
-    getCalendar(iso(firstDay), iso(lastDay)).then(setItems).catch((e) => setError(String(e)));
-  }
-  useEffect(refresh, [firstDay, lastDay]);
-
-  function moveAnchor(dir: number) {
-    if (view === "month") setAnchor(new Date(anchor.getFullYear(), anchor.getMonth() + dir, 1));
-    else setAnchor(addDays(anchor, dir * (view === "week" ? 7 : 1)));
-  }
-
-  function byKey(): Map<string, CalendarItem[]> {
-    const map = new Map<string, CalendarItem[]>();
-    for (const i of items) {
-      const k = keyOf(new Date(i.scheduled_at));
-      map.set(k, [...(map.get(k) ?? []), i]);
-    }
-    return map;
-  }
-
-  const grouped = byKey();
-  const monthDays = useMemo(() => {
-    if (view !== "month") return [];
-    return Array.from({ length: 42 }, (_, i) => addDays(firstDay, i));
-  }, [view, firstDay]);
-  const weekDays = useMemo(() => {
-    if (view !== "week") return [];
-    return Array.from({ length: 7 }, (_, i) => addDays(firstDay, i));
-  }, [view, firstDay]);
-
-  function handleDrop(e: DragEvent<HTMLDivElement>, day: Date, hour: number | null) {
+  /** Solta no dia: mês mantém a hora; semana usa a posição na linha (de 15 em 15 min). */
+  function soltar(e: DragEvent, d: Date, minutos: number | null) {
     e.preventDefault();
-    const pubId = Number(e.dataTransfer.getData("text/plain"));
-    setDragging(null);
-    const item = items.find((i) => i.publication_id === pubId);
-    if (!item || !(item.status === "PENDING" || item.status === "RETRYING")) return;
-    const original = new Date(item.scheduled_at);
-    const novo = new Date(day);
-    if (hour === null) {
-      // mês: mantém o horário, muda só o dia
-      novo.setHours(original.getHours(), original.getMinutes(), 0, 0);
-    } else {
-      // dia/semana: usa a hora da célula, mantém os minutos
-      novo.setHours(hour, original.getMinutes(), 0, 0);
-    }
-    reschedulePublication(pubId, novo.toISOString())
-      .then(refresh)
-      .catch((err) => {
-        setError(String(err));
-        refresh();
-      });
+    setAlvo(null);
+    const p = itens.find((i) => i.publication_id === Number(e.dataTransfer.getData("text/plain")));
+    if (!p || !movivel(p.status)) return;
+    const de = new Date(p.scheduled_at);
+    const min = minutos ?? de.getHours() * 60 + de.getMinutes();
+    const novo = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, min);
+    reschedulePublication(p.publication_id, novo.toISOString()).catch(setError).finally(recarregar);
   }
-
-  function chipsFor(day: Date): CalendarItem[] {
-    return grouped.get(keyOf(day)) ?? [];
-  }
-
-  const title =
-    view === "month"
-      ? anchor.toLocaleDateString("pt-BR", { month: "long", year: "numeric" })
-      : `${firstDay.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} – ${addDays(
-          lastDay,
-          -1
-        ).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}`;
+  const sobre = (k: string) => ({
+    onDragOver: (e: DragEvent) => {
+      e.preventDefault();
+      if (alvo !== k) setAlvo(k);
+    },
+    onDragLeave: () => setAlvo(null),
+  });
 
   return (
     <>
       <ErrorBanner error={error} onClose={() => setError(null)} />
-
-      <div className="selbar" style={{ marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
+      <div className="barra cal-barra">
         <div className="cal-nav">
-          <button className="btn sm" onClick={() => moveAnchor(-1)} aria-label="Período anterior" title="Período anterior">
-            <ChevronLeft size={15} />
+          <button type="button" className="iconbtn" aria-label={view === "mes" ? "Mês anterior" : "Semana anterior"} onClick={() => mover(-1)}>
+            <ChevronLeft size={20} />
           </button>
-          <button className="btn sm" onClick={() => setAnchor(new Date())}>
+          <h2>{titulo}</h2>
+          <button type="button" className="iconbtn" aria-label={view === "mes" ? "Próximo mês" : "Próxima semana"} onClick={() => mover(1)}>
+            <ChevronRight size={20} />
+          </button>
+        </div>
+        {chaveDia(dia) !== hoje && (
+          <button type="button" className="linkbtn" onClick={() => setDia(zerar(new Date()))}>
             Hoje
           </button>
-          <button className="btn sm" onClick={() => moveAnchor(1)} aria-label="Próximo período" title="Próximo período">
-            <ChevronRight size={15} />
-          </button>
-          <strong style={{ marginLeft: 8 }}>{title}</strong>
-        </div>
-        <div className="cal-views">
-          {VIEWS.map(({ key, label, Icon }) => (
-            <button key={key} className={`btn sm ${view === key ? "primary" : ""}`} aria-pressed={view === key} onClick={() => setView(key)}>
-              <Icon size={13} /> {label}
+        )}
+        <div className="seg" role="group" aria-label="Visualização">
+          {(["mes", "semana"] as const).map((v) => (
+            <button key={v} type="button" className={`seg-btn${v === view ? " active" : ""}`} aria-pressed={v === view} onClick={() => setView(v)}>
+              {v === "mes" ? "Mês" : "Semana"}
             </button>
           ))}
         </div>
-        <div className="cal-actions" style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <span className="hint">
-            {selected.size > 0 ? `${selected.size} selecionada(s)` : "Clique nos itens para selecionar"}
-          </span>
-          <button className="btn sm" onClick={postarAgora} disabled={selected.size === 0 || busy !== null}>
-            <Zap size={13} /> Publicar agora
-          </button>
-          <button className="btn danger sm" onClick={desprogramar} disabled={selected.size === 0 || busy !== null}>
-            <Trash2 size={13} /> Tirar do calendário
-          </button>
-        </div>
       </div>
 
-      {view === "month" && (
-        <div className="cal-month">
-          {DAY_LABEL.map((d) => (
-            <div key={d} className="cal-month-head">
-              {d}
-            </div>
-          ))}
-          {monthDays.map((day) => {
-            const inMonth = day.getMonth() === anchor.getMonth();
-            const wknd = day.getDay() === 0 || day.getDay() === 6;
-            const hoje = keyOf(day) === keyOf(new Date());
-            const chips = chipsFor(day);
-            return (
-              <div
-                key={keyOf(day)}
-                className={`cal-month-cell${inMonth ? "" : " out"}${wknd ? " wknd" : ""}${hoje ? " today" : ""} ${dragging !== null ? "droptarget" : ""}`}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => handleDrop(e, day, null)}
-              >
-                <div className="cal-month-day">{day.getDate()}</div>
-                <div className="cal-month-chips">
-                  {chips.slice(0, 4).map((c) => (
-                    <ItemChip
-                      key={c.publication_id}
-                      item={c}
-                      draggable={c.status === "PENDING" || c.status === "RETRYING"}
-                      selectable={selectable(c.status)}
-                      selected={selected.has(c.publication_id)}
-                      onToggle={() => toggle(c)}
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData("text/plain", String(c.publication_id));
-                        setDragging(c.publication_id);
-                      }}
-                      onDragEnd={() => setDragging(null)}
-                    />
-                  ))}
-                  {chips.length > 4 && <div className="meta">+{chips.length - 4} mais</div>}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {view === "week" && (
-        <div className="cal-week">
-          <div className="cal-week-head-row">
-            <div className="cal-hour-col" />
-            {weekDays.map((day) => {
-              const hoje = keyOf(day) === keyOf(new Date());
-              const wknd = day.getDay() === 0 || day.getDay() === 6;
-              return (
-                <div key={keyOf(day)} className={`cal-week-head${wknd ? " wknd" : ""}${hoje ? " today" : ""}`}>
-                  {DAY_LABEL[day.getDay()]}
-                  <span className="cal-week-num">{day.getDate()}</span>
-                </div>
-              );
-            })}
-          </div>
-          <div className="cal-week-body">
-            {Array.from({ length: 24 }, (_, hour) => (
-              <div key={hour} className="cal-week-row">
-                <div className="cal-hour-col">{String(hour).padStart(2, "0")}:00</div>
-                {weekDays.map((day) => {
-                  const hoje = keyOf(day) === keyOf(new Date());
-                  const chips = chipsFor(day).filter((c) => new Date(c.scheduled_at).getHours() === hour);
-                  return (
-                    <div
-                      key={keyOf(day)}
-                      className={`cal-hour-cell${hoje ? " today" : ""}`}
-                      onDragOver={(e) => e.preventDefault()}
-                      onDrop={(e) => handleDrop(e, day, hour)}
-                    >
-                      {chips.map((c) => (
-                        <ItemChip
-                          key={c.publication_id}
-                          item={c}
-                          draggable={c.status === "PENDING" || c.status === "RETRYING"}
-                          selectable={selectable(c.status)}
-                          selected={selected.has(c.publication_id)}
-                          onToggle={() => toggle(c)}
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData("text/plain", String(c.publication_id));
-                            setDragging(c.publication_id);
-                          }}
-                          onDragEnd={() => setDragging(null)}
-                        />
-                      ))}
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {view === "day" && (
-        <div className="cal-day">
-          <div className="cal-day-head">
-            <h3 style={{ margin: 0 }}>
-              {firstDay.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit" })}
-            </h3>
-          </div>
-          <div className="cal-day-grid">
-            {Array.from({ length: 24 }, (_, hour) => {
-              const chips = chipsFor(firstDay).filter((c) => new Date(c.scheduled_at).getHours() === hour);
-              return (
-                <div key={hour} className="cal-day-row">
-                  <div className="cal-hour-col">{String(hour).padStart(2, "0")}:00</div>
-                  <div
-                    className="cal-day-cell"
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={(e) => handleDrop(e, firstDay, hour)}
+      <div className="cal">
+        <div>
+          {view === "mes" ? (
+            <div className="mosaico">
+              {DIAS.map((d) => (
+                <span key={d} className="mosaico-cab">
+                  {d}
+                </span>
+              ))}
+              {dias.map((d) => {
+                const k = chaveDia(d);
+                const posts = porDia.get(k) ?? [];
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`quadro${posts.length ? " cheio" : ""}${k === hoje ? " hoje" : ""}${k === chaveDia(dia) ? " sel" : ""}${d.getMonth() !== dia.getMonth() ? " fora" : ""}${alvo === k ? " alvo" : ""}`}
+                    aria-pressed={k === chaveDia(dia)}
+                    aria-label={`${d.toLocaleDateString("pt-BR", { day: "numeric", month: "long" })}: ${posts.length} ${posts.length === 1 ? "post" : "posts"}`}
+                    onClick={() => setDia(d)}
+                    {...sobre(k)}
+                    onDrop={(e) => soltar(e, d, null)}
                   >
-                    {chips.map((c) => (
-                      <ItemChip
-                        key={c.publication_id}
-                        item={c}
-                        draggable={c.status === "PENDING" || c.status === "RETRYING"}
-                        selectable={selectable(c.status)}
-                        selected={selected.has(c.publication_id)}
-                        onToggle={() => toggle(c)}
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData("text/plain", String(c.publication_id));
-                          setDragging(c.publication_id);
-                        }}
-                        onDragEnd={() => setDragging(null)}
-                      />
-                    ))}
-                    {chips.length === 0 && <span className="hint" />}
+                    {posts.length > 0 && <Thumb src={contentThumbUrl(posts[0].content_id)} />}
+                    <b>{d.getDate()}</b>
+                    <TotalViews posts={posts} className="quadro-views" />
+                    {posts.length > 1 && <em>{posts.length}</em>}
+                    {posts.length > 0 && <Faixa posts={posts} />}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="raias">
+              <div className="raias-horas" aria-hidden="true">
+                {[0, 6, 12, 18].map((h) => (
+                  <span key={h}>{h}h</span>
+                ))}
+              </div>
+              {dias.map((d) => {
+                const k = chaveDia(d);
+                return (
+                  <div key={k} className={`raia${k === hoje ? " hoje" : ""}${k === chaveDia(dia) ? " sel" : ""}${alvo === k ? " alvo" : ""}`}>
+                    <button type="button" className="raia-dia" onClick={() => setDia(d)} aria-pressed={k === chaveDia(dia)}>
+                      {DIAS[d.getDay()]}
+                      <b>{d.getDate()}</b>
+                      <TotalViews posts={porDia.get(k) ?? []} className="raia-views" />
+                    </button>
+                    <div
+                      className="raia-trilho"
+                      onClick={() => setDia(d)}
+                      {...sobre(k)}
+                      onDrop={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        const min = Math.round((((e.clientX - r.left) / r.width) * 1440) / 15) * 15;
+                        soltar(e, d, Math.max(0, Math.min(1425, min)));
+                      }}
+                    >
+                      {agrupar(porDia.get(k) ?? []).map((g) => {
+                        const t = new Date(g[0].scheduled_at);
+                        const so = g.length === 1 ? g[0] : null;
+                        return (
+                          <button
+                            key={g[0].publication_id}
+                            type="button"
+                            className="raia-post"
+                            style={{ left: `min(${((t.getHours() * 60 + t.getMinutes()) / 1440) * 100}%, 100% - var(--raia-w))` }}
+                            draggable={!!so && movivel(so.status)}
+                            onDragStart={so ? arrastar(so) : undefined}
+                            aria-label={so ? `${hora(so.scheduled_at)}, @${so.account_username}` : `${g.length} posts a partir de ${hora(g[0].scheduled_at)}`}
+                            title={so ? `${hora(so.scheduled_at)} @${so.account_username}` : `${g.length} posts`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDia(d);
+                              if (so) setAberto(so);
+                            }}
+                          >
+                            <Thumb src={contentThumbUrl(g[0].content_id)} />
+                            {!so && <em>{g.length}</em>}
+                            <Faixa posts={g} />
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
+          )}
+          <div className="legenda">
+            <span>
+              <i className="b-ok" /> Postado
+            </span>
+            <span>
+              <i className="b-falha" /> Falhou
+            </span>
+            <span>
+              <i className="b-fila" /> Na fila
+            </span>
+            {itens.some((p) => p.views !== null) && (
+              <span>
+                <Eye size={14} aria-hidden="true" /> Views do dia
+              </span>
+            )}
+            <span className="so-mouse">Arraste um post para mudar o dia</span>
           </div>
         </div>
-      )}
+
+        <section className="cal-dia">
+          <h2>
+            {nomeDia(dia)} <span>{doDia.length || ""}</span>
+            <TotalViews posts={doDia} />
+          </h2>
+          {doDia.length === 0 ? (
+            <div className="vazio">Nada neste dia.</div>
+          ) : (
+            <div className="posts">
+              {doDia.map((p) => (
+                <PostTile key={p.publication_id} item={p} onOpen={() => setAberto(p)} draggable={movivel(p.status)} onDragStart={arrastar(p)} />
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+      {aberto && <PostSheet item={aberto} onClose={() => setAberto(null)} onChange={recarregar} />}
     </>
   );
 }

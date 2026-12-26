@@ -44,6 +44,7 @@ from ...services.video import _EMOJI_RE, _render_emoji_seg, _render_text_seg
 from .base import (
     AdapterError,
     PlatformAdapter,
+    PostStats,
     PublishContext,
     PublishResult,
     SessionExpiredError,
@@ -1408,6 +1409,48 @@ class InstagramAdapter(PlatformAdapter):
             return bool(media is not None and str(getattr(media, "pk", None)) == pk)
         except Exception:  # noqa: BLE001 — sem confirmação = sem sucesso
             return False
+
+    def list_reel_stats(self, ctx: PublishContext) -> list[PostStats]:
+        """Lista os reels do próprio perfil em UMA chamada (views e curtidas já vêm
+        juntas). Lê o JSON direto: o modelo do fork rejeita a lista inteira se um
+        único post vier com um campo inesperado."""
+        if not ctx.session_data:
+            raise SessionExpiredError("sem sessão salva")
+        self._ensure_client()
+        self._hydrate_session(ctx.session_data)
+        try:
+            # devolve ~10 por página, mesmo pedindo mais. "feed/user/" traria ~33,
+            # mas listou 0 vídeos no teste real (2026-12-26)
+            resposta = self._client.private_request(
+                "clips/user/",
+                data={
+                    "target_user_id": int(self._client.user_id),
+                    "max_id": "",
+                    "page_size": 50,
+                    "include_feed_video": "true",
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 — mapeado para o contrato do núcleo
+            raise _error_from_exception(exc, "consulta de views") from exc
+        stats = []
+        for item in resposta.get("items") or []:
+            media = item.get("media") or item
+            views = next(
+                (media[k] for k in ("play_count", "ig_play_count", "view_count") if media.get(k) is not None), None
+            )
+            if views is None or not media.get("pk") or not media.get("taken_at"):
+                continue
+            stats.append(
+                PostStats(
+                    external_id=str(media["pk"]),
+                    postado_em=datetime.fromtimestamp(int(media["taken_at"]), tz=timezone.utc),
+                    views=int(views),
+                    curtidas=max(0, int(media.get("like_count") or 0)),
+                )
+            )
+        if resposta.get("items") and not stats:
+            raise AdapterError("consulta de views: o Instagram listou os vídeos sem o número de views")
+        return stats
 
     def close(self) -> None:
         """Libera o contexto de execução desta conta (e sua sessão em memória)."""

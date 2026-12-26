@@ -19,7 +19,9 @@ import {
   listPhraseTypes,
   STRIPES_DEFAULTS,
   stripesPreview,
+  mediaThumbUrl,
   videoDownloadUrl,
+  videoThumbUrl,
   type Folder,
   type Font,
   type GeneratedVideo,
@@ -36,7 +38,7 @@ const VIDEO_RE = /\.(mp4|mov|mkv|webm|avi)$/i;
 function ItemThumb({ m }: { m: Media }) {
   const src = downloadUrl(m.id);
   const isVideo = m.tipo === "video" || VIDEO_RE.test(m.caminho);
-  if (isVideo) return <video className="mini-thumb" src={src} preload="metadata" muted />;
+  if (isVideo) return <img className="mini-thumb" src={mediaThumbUrl(m.id)} alt="" loading="lazy" />;
   return <img className="mini-thumb" src={src} alt="" />;
 }
 
@@ -79,10 +81,10 @@ function FolderPicker({
         value={folderId ?? ""}
         onChange={(e) => setFolderId(e.target.value ? Number(e.target.value) : null)}
       >
-        <option value="">📁 Escolha uma pasta…</option>
+        <option value="">Escolha uma pasta…</option>
         {folders.map((f) => (
           <option key={f.id} value={f.id}>
-            📁 {f.nome}
+            {f.nome}
           </option>
         ))}
       </select>
@@ -177,14 +179,12 @@ function Secao({ n, titulo, dica }: { n: number; titulo: string; dica?: string }
 
 // Card de um tipo de vídeo: checkbox + painel revelado quando marcado.
 function TypeCard({
-  icon,
   title,
   desc,
   checked,
   onToggle,
   children,
 }: {
-  icon: string;
   title: string;
   desc: string;
   checked: boolean;
@@ -196,7 +196,7 @@ function TypeCard({
       <label className="typecard-head">
         <input type="checkbox" checked={checked} onChange={(e) => onToggle(e.target.checked)} />
         <span className="typecard-title">
-          {icon} {title}
+          {title}
         </span>
         <span className="typecard-desc">{desc}</span>
       </label>
@@ -288,7 +288,7 @@ function OrderToggle({
           onClick={() => onChange("random")}
           title="Cada vídeo sorteia um item ao acaso do pool."
         >
-          🎲 Aleatório
+          Aleatório
         </button>
         <button
           type="button"
@@ -296,7 +296,7 @@ function OrderToggle({
           onClick={() => onChange("sequential")}
           title="Percorre o pool em ordem, um item por vídeo (dá a volta no fim) — garante variedade."
         >
-          🔢 Sequencial
+          Sequencial
         </button>
       </div>
     </div>
@@ -1174,7 +1174,7 @@ export default function Create() {
     );
   }
 
-  const TIPO_BADGE: Record<string, string> = { pause: "⏸️ pause", imagem: "🏷️ imagem", final: "🎞️ final", texto: "🔤 texto", persiana: "🪟 persiana" };
+  const TIPO_BADGE: Record<string, string> = { pause: "pause", imagem: "imagem", final: "final", texto: "texto", persiana: "persiana" };
 
   const pickFirst = (mode: "whole" | "items", items: Media[], sel: Set<number>) =>
     mode === "whole" ? items[0] : items.find((m) => sel.has(m.id));
@@ -1271,7 +1271,7 @@ export default function Create() {
             {musics.map((m) => (
               <label key={m.id} className={musicSel.has(m.id) ? "chk picked" : "chk"}>
                 <input type="checkbox" checked={musicSel.has(m.id)} onChange={() => toggler(setMusicSel)(m.id)} />
-                <span className="chk-name">🎵 {m.nome_original}</span>
+                <span className="chk-name">{m.nome_original}</span>
               </label>
             ))}
             {musics.length === 0 && <div className="hint">Nenhuma música. Envie em Mídias → Músicas.</div>}
@@ -1326,7 +1326,6 @@ export default function Create() {
 
         <div className="typecards">
           <TypeCard
-            icon="⏸️"
             title="Desafio do pause"
             desc="Flash subliminar (~0,1s) de uma foto hot no meio do vídeo."
             checked={typePause}
@@ -1351,13 +1350,12 @@ export default function Create() {
           </TypeCard>
 
           <TypeCard
-            icon="🏷️"
             title="Imagem estática"
             desc="Uma imagem fixa no topo ou embaixo, acima do texto. Exige textos."
             checked={typeImagem}
             onToggle={setTypeImagem}
           >
-            <div className="hint">👉 Arraste a imagem no preview ao lado para escolher onde ela aparece.</div>
+            <div className="hint">Arraste a imagem no preview ao lado para escolher onde ela aparece.</div>
             <label className="field">
               <span>Tamanho da imagem: {Math.round(ovScale * 100)}%</span>
               <input
@@ -1388,7 +1386,6 @@ export default function Create() {
           </TypeCard>
 
           <TypeCard
-            icon="🎞️"
             title="Clipe final"
             desc="Um vídeo/foto extra no fim do vídeo, com o mesmo texto."
             checked={typeFinal}
@@ -1413,7 +1410,6 @@ export default function Create() {
           </TypeCard>
 
           <TypeCard
-            icon="🔤"
             title="Apenas texto"
             desc="Só o vídeo base com o texto por cima — sem foto hot, imagem ou clipe. Exige textos."
             checked={typeTexto}
@@ -1424,7 +1420,6 @@ export default function Create() {
           </TypeCard>
 
           <TypeCard
-            icon="🪟"
             title="Persiana diagonal"
             desc="Imagem de fundo + vídeo em preto e branco vistos por faixas diagonais fixas, alternando com a imagem clareada."
             checked={typePersiana}
@@ -1505,7 +1500,7 @@ export default function Create() {
 
         <div className="generate-bar">
           <div className="generate-summary">
-            🎬 {quantidade} vídeo(s) · {Math.min(durMin, durMax)}–{Math.max(durMin, durMax)}s
+            {quantidade} vídeo(s) · {Math.min(durMin, durMax)}–{Math.max(durMin, durMax)}s
             {loopVideo ? " · loop ligado" : ""}
             {typesSummary}
           </div>
@@ -1524,7 +1519,7 @@ export default function Create() {
           <div className="bar">
             <div className="bar-fill" style={{ width: `${(job.concluidos / job.total) * 100}%` }} />
           </div>
-          {job.erro && <div className="hint">⚠️ {job.erro}</div>}
+          {job.erro && <div className="hint">{job.erro}</div>}
         </div>
       )}
 
@@ -1532,10 +1527,10 @@ export default function Create() {
         <div className="results-head">
           <strong>{results.length} vídeo(s) gerado(s)</strong>
           <button className="btn primary" onClick={baixarTodos}>
-            ⬇️ Baixar todos ({results.length})
+            Baixar todos ({results.length})
           </button>
           <button className="btn" onClick={() => downloadVideoZip(results.map((v) => v.id))}>
-            🗜️ ZIP ({results.length})
+            ZIP ({results.length})
           </button>
         </div>
       )}
@@ -1543,7 +1538,7 @@ export default function Create() {
       {results.length > 0 && accounts.length > 0 && pubSel.size > 0 && (
         <div className="progress-box" style={{ marginTop: 12 }}>
           <div>
-            <strong>📤 Aprovar e publicar direto daqui</strong>
+            <strong>Aprovar e publicar direto daqui</strong>
             <div className="hint" style={{ marginTop: 4 }}>
               Distribui os vídeos uniformemente entre os perfis escolhidos e já os aprova — o agendamento é
               automático.
@@ -1592,7 +1587,7 @@ export default function Create() {
           </div>
           <div className="checkrow" style={{ gap: 10, marginTop: 12, flexWrap: "wrap" }}>
             <button className="btn primary" disabled={approving || pubSel.size === 0} onClick={aprovarParaPublicacao}>
-              {approving ? "Enviando…" : `✅ Aprovar e enviar (${pubSel.size} vídeo(s))`}
+              {approving ? "Enviando…" : `Aprovar e enviar (${pubSel.size} vídeo(s))`}
             </button>
             <span className="hint">
               {pubSel.size} de {results.length} selecionado(s) para aprovação
@@ -1603,7 +1598,7 @@ export default function Create() {
 
       {results.length > 0 && accounts.length === 0 && (
         <div className="hint" style={{ marginTop: 12 }}>
-          💡 Cadastre contas em <strong>Contas</strong> para aprovar e publicar direto daqui.
+          Cadastre contas em <strong>Contas</strong> para aprovar e publicar direto daqui.
         </div>
       )}
 
@@ -1618,12 +1613,12 @@ export default function Create() {
                   <input type="checkbox" checked={pubSel.has(v.id)} onChange={() => togglePubSel(v.id)} />
                 </label>
               )}
-              <video src={videoDownloadUrl(v.id)} controls />
+              <video src={videoDownloadUrl(v.id)} poster={videoThumbUrl(v.id)} controls playsInline preload="none" />
               <div className="vmeta">
                 {v.texto && <div className="vtext">“{v.texto}”</div>}
                 {v.tipo_video && <span className="badge">{TIPO_BADGE[v.tipo_video] ?? v.tipo_video}</span>}
-                {pubDone.has(v.id) && <span className="badge">✅ aprovado p/ publicação</span>}
-                {v.legenda && <div className="vlegenda">📝 {v.legenda}</div>}
+                {pubDone.has(v.id) && <span className="badge">aprovado p/ publicação</span>}
+                {v.legenda && <div className="vlegenda">{v.legenda}</div>}
                 <a href={videoDownloadUrl(v.id)} download className="btn sm">
                   Baixar .mp4
                 </a>

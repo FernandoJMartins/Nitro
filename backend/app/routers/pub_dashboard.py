@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..deps import get_current_user
 from ..models import User
+from .pub_overview import item_de
 from ..publishing.models import Account, Content, Proxy, Publication, PublicationLog, StoryConfig
 from ..publishing.schemas import (
     AccountErrorOut,
@@ -191,17 +192,7 @@ def calendar(
         )
     )
     return [
-        CalendarItem(
-            publication_id=p.id,
-            content_id=p.content_id,
-            account_id=p.account_id,
-            account_username=p.account.username,
-            kind=p.content.kind,
-            status=p.status,
-            scheduled_at=_aware(p.scheduled_at),
-            caminho=p.content.caminho,
-        )
-        for p in pubs
+        item_de(p) for p in pubs
     ]
 
 

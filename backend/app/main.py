@@ -14,10 +14,12 @@ from .routers import (
     billing,
     folders,
     media,
+    notifications,
     phrases,
     pub_accounts,
     pub_content,
     pub_dashboard,
+    pub_overview,
     pub_shared_stories,
     upscale,
     videos,
@@ -75,6 +77,11 @@ _ensure_column("pub_accounts", "horarios_selecionados", "TEXT")
 _ensure_column("pub_defaults", "horarios_selecionados", "TEXT")
 _ensure_column("pub_accounts", "idioma", "VARCHAR(8)")
 _ensure_column("pub_accounts", "fingerprint", "TEXT")
+_ensure_column("pub_accounts", "views_proxima_em", "TIMESTAMP WITH TIME ZONE")
+_ensure_column("pub_publications", "plataforma_id", "VARCHAR(64)")
+_ensure_column("pub_publications", "views", "INTEGER")
+_ensure_column("pub_publications", "curtidas", "INTEGER")
+_ensure_column("pub_publications", "views_em", "TIMESTAMP WITH TIME ZONE")
 _ensure_column("pub_contents", "link", "TEXT")
 _ensure_column("pub_contents", "link_posicao", "VARCHAR(16)")
 _ensure_column("pub_contents", "texto_extra", "TEXT")
@@ -106,12 +113,14 @@ app.include_router(billing.router)
 app.include_router(admin.router)
 app.include_router(folders.router)
 app.include_router(media.router)
+app.include_router(notifications.router)
 app.include_router(phrases.router)
 app.include_router(upscale.router)
 app.include_router(videos.router)
 app.include_router(pub_accounts.router)
 app.include_router(pub_content.router)
 app.include_router(pub_dashboard.router)
+app.include_router(pub_overview.router)
 app.include_router(pub_shared_stories.router)
 
 

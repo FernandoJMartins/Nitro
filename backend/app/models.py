@@ -219,3 +219,29 @@ class UpscaledImage(Base):
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     job: Mapped["UpscaleJob | None"] = relationship(back_populates="imagens")
+
+
+class PushSubscription(Base):
+    """Um aparelho/navegador que aceitou receber notificações (Web Push)."""
+
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    endpoint: Mapped[str] = mapped_column(String(1024), unique=True)
+    p256dh: Mapped[str] = mapped_column(String(128))
+    auth: Mapped[str] = mapped_column(String(64))
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class NotificationPrefs(Base):
+    """Tipos de notificação que o usuário quer receber. Sem linha = tudo ligado."""
+
+    __tablename__ = "notification_prefs"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    reel_publicado: Mapped[bool] = mapped_column(Boolean, default=True)
+    story_publicado: Mapped[bool] = mapped_column(Boolean, default=True)
+    reel_falhou: Mapped[bool] = mapped_column(Boolean, default=True)
+    story_falhou: Mapped[bool] = mapped_column(Boolean, default=True)
+    perfil_desconectado: Mapped[bool] = mapped_column(Boolean, default=True)

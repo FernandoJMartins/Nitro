@@ -13,6 +13,7 @@ from ..database import get_db
 from ..deps import get_current_user
 from ..models import User
 from .. import security
+from ..services import push
 from ..publishing.core.proxies import check_proxy
 from ..publishing.core.publications import _proxy_dict, adapter_for_platform, execute_publication
 from ..publishing.core.stories import _frames_of_plan
@@ -448,10 +449,13 @@ def verify_account_session(account_id: int, user: User = Depends(get_current_use
         account.ultimo_acesso_em = datetime.now(timezone.utc)
         db.commit()
         return {"valida": True, "motivo": None}
+    estava_conectada = account.status == "pronta"
     account.status = "erro"
     account.ultimo_erro = "Sessão expirada — reconecte a conta"
     account.ultimo_erro_em = datetime.now(timezone.utc)
     db.commit()
+    if estava_conectada:
+        push.avisar_desconectado(account.user_id, account.username)
     return {"valida": False, "motivo": "sessão expirada ou inválida"}
 
 

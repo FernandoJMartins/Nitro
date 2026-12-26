@@ -119,6 +119,9 @@ class Account(Base):
     # automação: 'ociosa' | 'pausada' | 'erro' — controla se o worker pode processar a fila
     automation_status: Mapped[str] = mapped_column(String(16), default="ociosa")
 
+    # não consultar as views deste perfil antes desta hora (ver core/views.py)
+    views_proxima_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     ultimo_acesso_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ultimo_post_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ultimo_erro: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -484,6 +487,12 @@ class Publication(Base):
     confirmado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     falhou_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     erro: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # id do post na plataforma e números da última consulta diária (core/views.py)
+    plataforma_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    views: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    curtidas: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    views_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)

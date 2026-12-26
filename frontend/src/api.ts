@@ -299,6 +299,8 @@ export interface Folder {
   id: number;
   nome: string;
   criado_em: string;
+  total: number;
+  capa_id: number | null;
 }
 
 const BASE = "/api/v1/media";
@@ -365,6 +367,7 @@ export interface PhraseType {
   nome: string;
   descricao: string | null;
   criado_em: string;
+  total: number;
 }
 export interface Phrase {
   id: number;
@@ -1076,7 +1079,55 @@ export interface CalendarItem {
   status: PublicationStatus;
   scheduled_at: string;
   caminho: string;
+  quando: string;
+  legenda: string | null;
+  erro: string | null;
+  /** na fila, mas o perfil está desconectado ou pausado */
+  parado: boolean;
+  /** false = o vídeo já foi apagado; só resta a miniatura */
+  tem_arquivo: boolean;
+  /** número da última consulta diária; null = ainda não consultado */
+  views: number | null;
+  curtidas: number | null;
+  views_em: string | null;
 }
+
+export interface Overview {
+  hoje: { postados: number; falhas: number; na_fila: number };
+  por_dia: { dia: string; postados: number; falhas: number }[];
+  calor: number[][]; // [0 = segunda][hora]
+  por_conta: { username: string; postados: number; falhas: number }[];
+  motivos: { motivo: string; total: number }[];
+  atencao: { account_id: number; username: string; motivo: string }[];
+  proximos: CalendarItem[];
+  contas: number;
+  views: {
+    total: number;
+    videos: number;
+    atualizado_em: string | null;
+    top: CalendarItem[]; // até 5, do mais visto para o menos
+    por_conta: { username: string; views: number; videos: number }[];
+    calor: (number | null)[][]; // média por post; null = nenhum post ali
+  };
+}
+export function getOverview(dias: number): Promise<Overview> {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Sao_Paulo";
+  return apiGetAsync(`${PUB}/overview?${new URLSearchParams({ dias: String(dias), tz })}`);
+}
+
+export type PostGrupo = "fila" | "postados" | "falhas";
+export type PostOrdem = "recentes" | "views";
+export function listPosts(grupo: PostGrupo, limit = 60, ordem: PostOrdem = "recentes"): Promise<{ itens: CalendarItem[]; tem_mais: boolean }> {
+  return apiGetAsync(`${PUB}/posts?grupo=${grupo}&limit=${limit}&ordem=${ordem}`);
+}
+
+// miniaturas/arquivos vão em <img>/<video>, que não mandam cabeçalho: o token vai na URL
+const comToken = (path: string) => `${path}?token=${encodeURIComponent(getToken() ?? "")}`;
+export const mediaThumbUrl = (id: number) => comToken(`${BASE}/${id}/thumb`);
+export const videoThumbUrl = (id: number) => comToken(`/api/v1/videos/${id}/thumb`);
+export const contentThumbUrl = (id: number) => comToken(`${PUB}/content/${id}/thumb`);
+export const contentFileUrl = (id: number) => comToken(`${PUB}/content/${id}/file`);
+
 export function getCalendar(start: string, end: string): Promise<CalendarItem[]> {
   const q = new URLSearchParams({ start, end });
   return apiGetAsync(`${PUB}/calendar?${q}`);
@@ -1154,4 +1205,29 @@ export function getLogs(params?: { account_id?: number; publication_id?: number 
   if (params?.publication_id != null) q.set("publication_id", String(params.publication_id));
   const qs = q.toString();
   return apiGetAsync(`${PUB}/logs${qs ? `?${qs}` : ""}`);
+}
+
+// ---------- Notificações (push) ----------
+export interface NotificationPrefs {
+  reel_publicado: boolean;
+  story_publicado: boolean;
+  reel_falhou: boolean;
+  story_falhou: boolean;
+  perfil_desconectado: boolean;
+}
+const NOTIF = "/api/v1/notifications";
+export function getNotifications(): Promise<{ chave_publica: string; prefs: NotificationPrefs }> {
+  return apiGetAsync(NOTIF);
+}
+export function saveNotificationPrefs(prefs: NotificationPrefs): Promise<NotificationPrefs> {
+  return apiSend(`${NOTIF}/prefs`, "PUT", prefs);
+}
+export function subscribePush(s: { endpoint: string; p256dh: string; auth: string }): Promise<null> {
+  return apiSend(`${NOTIF}/subscribe`, "POST", s);
+}
+export function unsubscribePush(endpoint: string): Promise<null> {
+  return apiSend(`${NOTIF}/unsubscribe`, "POST", { endpoint });
+}
+export function testPush(endpoint: string): Promise<null> {
+  return apiSend(`${NOTIF}/test`, "POST", { endpoint });
 }

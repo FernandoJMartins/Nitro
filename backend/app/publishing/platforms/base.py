@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import datetime
 from urllib.parse import quote
 
 
@@ -89,6 +90,16 @@ class PublishResult:
     confirmed: bool
 
 
+@dataclass
+class PostStats:
+    """Números de um post já publicado na plataforma."""
+
+    external_id: str
+    postado_em: datetime
+    views: int
+    curtidas: int
+
+
 class PlatformAdapter(ABC):
     """Ciclo de vida completo de uma publicação, espelhando o fluxo normal do app/interface.
 
@@ -134,6 +145,10 @@ class PlatformAdapter(ABC):
     @abstractmethod
     def confirm_publication(self, ctx: PublishContext, result: PublishResult) -> bool:
         """Confirma que a publicação REALMENTE concluiu — iniciar o upload não basta."""
+
+    def list_reel_stats(self, ctx: PublishContext) -> list[PostStats]:
+        """Números dos reels mais recentes da própria conta. Opcional por plataforma."""
+        raise NotImplementedError
 
     @abstractmethod
     def close(self) -> None:

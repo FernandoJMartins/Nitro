@@ -4,7 +4,7 @@ from __future__ import annotations
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..billing import limits as billing_limits
@@ -57,7 +57,18 @@ def create_phrase_type(body: PhraseTypeCreate, db: Session = Depends(get_db), us
 
 @router.get("/phrase-types", response_model=list[PhraseTypeOut])
 def list_phrase_types(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    return list(db.scalars(select(PhraseType).where(PhraseType.user_id == user.id).order_by(PhraseType.nome)))
+    tipos = list(db.scalars(select(PhraseType).where(PhraseType.user_id == user.id).order_by(PhraseType.nome)))
+    totais = dict(
+        db.execute(
+            select(Phrase.phrase_type_id, func.count(Phrase.id))
+            .where(Phrase.user_id == user.id)
+            .group_by(Phrase.phrase_type_id)
+        ).all()
+    )
+    return [
+        PhraseTypeOut(id=t.id, nome=t.nome, descricao=t.descricao, criado_em=t.criado_em, total=totais.get(t.id, 0))
+        for t in tipos
+    ]
 
 
 @router.delete("/phrase-types/{type_id}", status_code=204)

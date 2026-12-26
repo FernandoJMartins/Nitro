@@ -24,6 +24,7 @@ from ..models import Account, Publication
 from .publications import execute_publication, reconcile_stale_publications
 from .scheduling import build_schedule_for_account, reschedule_overdue
 from .stories import ensure_daily_shared_stories, ensure_daily_stories
+from .views import atualizar_views_devidas
 
 logger = logging.getLogger("nitro.publishing")
 
@@ -107,6 +108,9 @@ def run_cycle() -> None:
             max_workers = max(1, min(settings.publishing_concurrency, len(grupos)))
             with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="pub-account") as pool:
                 list(pool.map(lambda item: _run_account_queue(item[0], item[1]), grupos.items()))
+        else:
+            # só com a fila parada: uma conta nunca posta e consulta ao mesmo tempo
+            atualizar_views_devidas(db, permitidas)
     finally:
         db.close()
 
